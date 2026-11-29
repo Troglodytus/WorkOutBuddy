@@ -51,17 +51,22 @@ You do not need to create tables manually one by one.
 
 The SQL also enables Row Level Security. Every row is restricted to the currently authenticated user's UUID. Storage policies likewise restrict files to the user's own top-level folder.
 
-## 3. Create the one WorkOutBuddy login user
+## 3. Create additional WorkoutBuddy login users
 
-The website deliberately shows only a password field. The email is fixed in `docs/config.js`.
+The website accepts **email address and password**. Each user logs in with their own Supabase Auth account; all personal records are kept separate through the existing `user_id` columns and Row Level Security (RLS).
 
-1. Open **Authentication -> Users**.
-2. Add a permanent email/password user. If your Dashboard offers **Create user**, create it directly. If it offers only **Send invitation**, invite an email address you control and finish setting the password from the invitation.
-3. Copy the user's UUID; it will be needed only for the one-time SQLite migration.
-4. Open the Auth general configuration and turn **Allow new users to sign up** OFF after your user exists.
-5. Keep Email/Password authentication enabled.
+1. Open the existing WorkOutBuddy project in [Supabase](https://supabase.com/dashboard), then **Authentication → Users**.
+2. Click **Add user**.
+3. Choose **Create new user** to set an email and initial password, or **Send invitation** so the person can complete registration by email (the labels can vary by dashboard version).
+4. With manually created users, ensure their email is confirmed. With invitations, have them finish the emailed setup link.
+5. Keep **Email/Password** authentication enabled and **public sign-ups disabled** under Authentication settings / Providers. Only an administrator should add new accounts.
+6. If using invitation emails, set **Authentication → URL Configuration → Site URL** to the real, deployed WorkoutBuddy HTTPS URL; otherwise email links may redirect to a default development URL.
+7. Open the same WorkoutBuddy GitHub Pages URL in a private/incognito browser window and sign in using the **new** email and password.
+8. Verify that the new account starts with an empty workout history and an independent settings profile. Upload one small test workout to the new account, then sign out and sign back into the original account to confirm that its data is unchanged.
 
-Use an email address you are comfortable storing in the public browser configuration. The email is only the fixed login identifier; the password remains secret.
+**Do not run the SQL schema migration again**, and do not create a second Supabase project. All application code updates affect every account; personal training data stays per user.
+
+For the original one-time SQLite migration only, copy the original user's UUID; do not use the other user's UUID.
 
 ## 4. Connect the website to Supabase
 

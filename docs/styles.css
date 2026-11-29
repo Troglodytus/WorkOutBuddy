@@ -176,3 +176,11 @@ html,body{width:100%;max-width:100%;overflow-x:hidden}
 #hrZonePlotExplanation{font-size:.72rem;line-height:1.5;padding:2px 3px 6px}
 @media(max-width:1050px){.hr-zone-layout{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.hr-zone-summary .hr-zone-cards{grid-template-columns:repeat(2,minmax(0,1fr))}#hrZoneDistributionPlot{height:255px}}
+
+/* Statistics: regression annotations and consistent grouped selectors. */
+#plotTrendSummary{min-height:1em;line-height:1.55;margin:5px 0 10px}
+.stats-toolbar select{max-width:245px;width:100%;text-overflow:ellipsis}
+.stats-toolbar label{display:flex;flex-direction:column;gap:4px}
+.stats-toolbar select optgroup{font-style:normal;font-weight:700}
+.login-card input[type="email"]{box-sizing:border-box;width:100%}
+@media(max-width:620px){.stats-toolbar label{min-width:min(100%,165px);flex:1 1 43%}.stats-toolbar select{max-width:100%}}
