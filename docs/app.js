@@ -227,6 +227,12 @@ function clearAccountCaches(){
   if(summary){summary.innerHTML="";summary.classList.add("hidden");}
   if(el("aiCoachOutput"))el("aiCoachOutput").textContent="Personal analysis will load for this account.";
   if(el("workoutDetail"))el("workoutDetail").textContent="Select a workout from the table.";
+  // Remove rendered chart SVGs that otherwise persist until the next render.
+  if(typeof Plotly!=="undefined"){
+    ["historyPlot","weeklyVolumePlot","zonePlot","raceTrendPlot",
+      "mlModelComparison","mlFeatureImportance","streamPlot","homeStreamPlot",
+      "hrZoneDistributionPlot"].forEach(id=>{const node=el(id);if(node)Plotly.purge(node);});
+  }
 }
 function applyAuthSession(newSession){
   const nextId=newSession?.user?.id||null;
@@ -244,11 +250,15 @@ function leaveApp(){
 }
 async function enterApp(generation,owner){
   if(generation!==accountGeneration||owner!==userId())return;
-  el("loginView").classList.add("hidden");
-  el("appView").classList.remove("hidden");
-  setSync("Loading…");
+  // Do not display stale account content while the next account loads.
+  el("loginView").classList.remove("hidden");
+  el("appView").classList.add("hidden");
+  el("loginStatus").textContent="Loading your account…";
   await Promise.all([loadProfile(),loadActivities(),loadAiHistory(),loadLatestTrainingPlan()]);
   if(generation!==accountGeneration||owner!==userId())return;
+  el("loginView").classList.add("hidden");
+  el("appView").classList.remove("hidden");
+  el("loginStatus").textContent="";
   populateAiContext();
   renderAll();
   void refreshHrZoneEstimation();
