@@ -1361,7 +1361,7 @@ function renderHistory() {
   const trendInfo=el("plotTrendSummary");
   const isDate=activityMetricIsDate(xKey);
   const plottable=rows.map(a=>({a,x:activityMetricValue(a,xKey),y:activityMetricValue(a,yKey)}))
-    .filter(p=>((isDate?Number.isFinite(new Date(p.x).getTime()):n(p.x)!=null)&&n(p.y)!=null));
+    .filter(p=>((isDate?(!!p.x&&Number.isFinite(new Date(p.x).getTime())):n(p.x)!=null)&&n(p.y)!=null));
   el("plotCoverage").textContent=rows.length+" workouts in selection · "+plottable.length+
     " have both selected metrics · "+plottable.length+" plotted";
   const groups=group==="sport"?Array.from(new Set(plottable.map(p=>normalizeSport(p.a.sport_category||p.a.sport_type)))):["all"];
