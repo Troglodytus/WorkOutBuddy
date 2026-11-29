@@ -206,7 +206,7 @@ async function onLogin(event) {
     el("loginStatus").textContent = result.error.message;
   } else {
     el("passwordInput").value = "";
-    el("loginStatus").textContent = "";
+    el("loginStatus").textContent = "Loading your account…";
   }
 }
 
@@ -247,6 +247,9 @@ function applyAuthSession(newSession){
 function leaveApp(){
   el("loginView").classList.remove("hidden");
   el("appView").classList.add("hidden");
+  el("passwordInput").value="";
+  el("emailInput").value="";
+  el("loginStatus").textContent="";
 }
 async function enterApp(generation,owner){
   if(generation!==accountGeneration||owner!==userId())return;
