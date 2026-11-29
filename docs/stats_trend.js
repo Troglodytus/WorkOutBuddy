@@ -42,7 +42,7 @@
   function buildFit(points,method,isDate=false){
     if(!["linear","quadratic","exponential","logarithmic","moving5"].includes(method))return null;
     const items=(points||[]).map(p=>{
-      const x=isDate?new Date(p.x).getTime():num(p.x),y=num(p.y);
+      const x=isDate?(p.x?new Date(p.x).getTime():null):num(p.x),y=num(p.y);
       return {x,y};
     }).filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)).sort((a,b)=>a.x-b.x);
     const count=items.length;
