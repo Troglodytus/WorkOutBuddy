@@ -1148,10 +1148,13 @@ function adaptPlanEditorForSport(autoFill=true){
   }
   el("planEditPace").disabled=!(cat==="run"||cat==="hike");el("planEditPower").disabled=!(cat==="bike"||cat==="strength");
 }
-async function persistTrainingPreferences(next){
+async function persistTrainingPreferences(next,expectedOwner=userId()){
+  if(!expectedOwner||expectedOwner!==userId())throw new Error("Account changed; settings were not saved.");
   const merged={...((profile&&profile.training_preferences)||{}),...next};
-  const res=await client.from("profiles").update({training_preferences:merged}).eq("user_id",userId()).select().single();
-  if(res.error)throw res.error;profile=res.data;profile.hr_zones=safeJson(profile.hr_zones,{});profile.goals=safeJson(profile.goals,{});profile.training_preferences=safeJson(profile.training_preferences,{});
+  const res=await client.from("profiles").update({training_preferences:merged}).eq("user_id",expectedOwner).select().single();
+  if(expectedOwner!==userId())throw new Error("Account changed during settings save.");
+  if(res.error)throw res.error;
+  profile=res.data;profile.hr_zones=safeJson(profile.hr_zones,{});profile.goals=safeJson(profile.goals,{});profile.training_preferences=safeJson(profile.training_preferences,{});
 }
 async function savePlanOverride(event){
   event.preventDefault();
@@ -3240,16 +3243,22 @@ function populateAiContext(){
 async function persistAiContextIfNeeded(){
   if(!aiContextDirty||!client||!userId())return;
   const content=aiContextDraft.slice(0,AI_CONTEXT_MAX_CHARS);
+  const owner=userId(),generation=accountGeneration;
   aiContextDirty=false;
   setAiContextStatus("Saving context…");
-  const saving=aiContextSaveTask.catch(()=>{}).then(()=>persistTrainingPreferences({ai_context_note:content}));
+  const saving=aiContextSaveTask.catch(()=>{}).then(()=>{
+    if(owner!==userId()||generation!==accountGeneration)return;
+    return persistTrainingPreferences({ai_context_note:content},owner);
+  });
   aiContextSaveTask=saving;
   try{
     await saving;
-    if(!aiContextDirty)setAiContextStatus("Saved to your profile.");
+    if(owner===userId()&&generation===accountGeneration&&!aiContextDirty)setAiContextStatus("Saved to your profile.");
   }catch(err){
-    aiContextDirty=true;
-    setAiContextStatus("Could not save context: "+(err.message||String(err)));
+    if(owner===userId()&&generation===accountGeneration){
+      aiContextDirty=true;
+      setAiContextStatus("Could not save context: "+(err.message||String(err)));
+    }
     throw err;
   }
 }
