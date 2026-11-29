@@ -8,6 +8,8 @@ const configured = cfg.SUPABASE_URL && cfg.SUPABASE_PUBLISHABLE_KEY &&
 
 let client = null;
 let session = null;
+let activeAccountId = null;
+let accountGeneration = 0;
 let activities = [];
 let profile = null;
 let selectedActivityId = null;
@@ -129,13 +131,11 @@ async function boot() {
   client = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_PUBLISHABLE_KEY, {
     auth: {persistSession:true, autoRefreshToken:true, detectSessionInUrl:true}
   });
+  // A refresh and an AUTH event may both report the same session.
+  // Enter the app only when the authenticated account actually changes.
   const res = await client.auth.getSession();
-  session = res.data.session;
-  client.auth.onAuthStateChange((_event, newSession) => {
-    session = newSession;
-    if (session) enterApp(); else leaveApp();
-  });
-  if (session) await enterApp(); else leaveApp();
+  client.auth.onAuthStateChange((_event, newSession) => applyAuthSession(newSession));
+  applyAuthSession(res.data.session);
 }
 
 function bindUi() {
@@ -199,7 +199,9 @@ async function onLogin(event) {
   if (!client) return;
   el("loginStatus").textContent = "Signing in…";
   const password = el("passwordInput").value;
-  const result = await client.auth.signInWithPassword({email:cfg.LOGIN_EMAIL,password});
+  const email = el("emailInput").value.trim();
+  if(!email){el("loginStatus").textContent="Enter your email address.";return;}
+  const result = await client.auth.signInWithPassword({email,password});
   if (result.error) {
     el("loginStatus").textContent = result.error.message;
   } else {
@@ -208,23 +210,53 @@ async function onLogin(event) {
   }
 }
 
-function leaveApp() {
+function clearAccountCaches(){
+  activities=[];profile=null;currentPlan=[];aiHistory=[];
+  selectedActivityId=null;selectedActivityIds=[];workoutComparisonRequest++;
+  streamCache.clear();viewerStates={history:null,home:null};
+  mlModelReport=null;mlModelSignature=null;
+  aiContextDraft="";aiContextDirty=false;aiContextSaveTask=Promise.resolve();
+  inheritedVitalsPending=Promise.resolve();
   ++hrZoneEstimateTicket;
-  hrZoneEstimateState = {status:"idle",value:null,asOf:0};
+  hrZoneEstimateState={status:"idle",value:null,asOf:0};
+  for(const key of ["history","home"]){
+    if(routeMaps[key]){routeMaps[key].remove();routeMaps[key]=null;}
+  }
+  ["aiContextAnalysis","aiContextPlanner"].forEach(id=>{const node=el(id);if(node)node.value="";});
+  const summary=el("plannerAiSummary");
+  if(summary){summary.innerHTML="";summary.classList.add("hidden");}
+  if(el("aiCoachOutput"))el("aiCoachOutput").textContent="Personal analysis will load for this account.";
+  if(el("workoutDetail"))el("workoutDetail").textContent="Select a workout from the table.";
+}
+function applyAuthSession(newSession){
+  const nextId=newSession?.user?.id||null;
+  session=newSession||null;
+  if(nextId===activeAccountId)return;
+  activeAccountId=nextId;
+  const generation=++accountGeneration;
+  clearAccountCaches();
+  if(nextId)void enterApp(generation,nextId);
+  else leaveApp();
+}
+function leaveApp(){
   el("loginView").classList.remove("hidden");
   el("appView").classList.add("hidden");
 }
-async function enterApp() {
+async function enterApp(generation,owner){
+  if(generation!==accountGeneration||owner!==userId())return;
   el("loginView").classList.add("hidden");
   el("appView").classList.remove("hidden");
   setSync("Loading…");
-  await Promise.all([loadProfile(), loadActivities(), loadAiHistory(), loadLatestTrainingPlan()]);
+  await Promise.all([loadProfile(),loadActivities(),loadAiHistory(),loadLatestTrainingPlan()]);
+  if(generation!==accountGeneration||owner!==userId())return;
   populateAiContext();
   renderAll();
   void refreshHrZoneEstimation();
   scheduleWorkoutPlotResize();
   setSync("Synced");
-  inheritedVitalsPending.then(()=>enrichMetricsInBackground());
+  inheritedVitalsPending.then(()=>{
+    if(generation===accountGeneration&&owner===userId())void enrichMetricsInBackground();
+  });
 }
 
 
@@ -276,9 +308,11 @@ function openView(name) {
 }
 
 async function loadProfile() {
-  if (!userId()) return;
-  const res = await client.from("profiles").select("*").eq("user_id",userId()).maybeSingle();
-  if (res.error) { console.error(res.error); profile = defaultProfile(); return; }
+  const owner=userId();
+  if(!owner)return;
+  const res=await client.from("profiles").select("*").eq("user_id",owner).maybeSingle();
+  if(owner!==userId())return;
+  if(res.error){console.error(res.error);profile=defaultProfile();return;}
   if (res.data) {
     profile = res.data;
     profile.hr_zones = safeJson(profile.hr_zones,{});
@@ -286,8 +320,8 @@ async function loadProfile() {
     profile.training_preferences = safeJson(profile.training_preferences,{});
   } else {
     profile = defaultProfile();
-    const ins = await client.from("profiles").upsert(profile).select().single();
-    if (!ins.error) profile = ins.data;
+    const ins=await client.from("profiles").upsert(profile).select().single();
+    if(owner===userId()&&!ins.error)profile=ins.data;
   }
 }
 
@@ -339,9 +373,11 @@ async function inheritLatestWorkoutVitals(){
   return successful;
 }
 async function loadActivities(){
-  if(!userId())return;
-  const res=await client.from("activities").select("*").eq("user_id",userId())
+  const owner=userId();
+  if(!owner)return;
+  const res=await client.from("activities").select("*").eq("user_id",owner)
     .order("start_time",{ascending:false}).limit(2000);
+  if(owner!==userId())return;
   if(res.error){toast("Sync failed – previously loaded activities were preserved: "+res.error.message,5000);
     setSync("Sync failed · data not loaded");return;}
   activities=res.data||[];
@@ -672,9 +708,11 @@ function buildFourteenDayPlan(){
 }
 
 async function loadLatestTrainingPlan(){
-  if(!client||!userId())return;
+  const owner=userId();
+  if(!client||!owner)return;
   const today=isoPlanDate(new Date());
-  const res=await client.from("training_plans").select("*").eq("user_id",userId()).eq("start_date",today).order("created_at",{ascending:false}).limit(1).maybeSingle();
+  const res=await client.from("training_plans").select("*").eq("user_id",owner).eq("start_date",today).order("created_at",{ascending:false}).limit(1).maybeSingle();
+  if(owner!==userId())return;
   if(res.error){console.warn("Could not load saved plan",res.error);return;}
   const saved=safeJson(res.data&&res.data.plan,{});
   if(Array.isArray(saved.planned_workouts)&&saved.planned_workouts.length===14){
@@ -2277,8 +2315,12 @@ async function enrichMetricsInBackground(){
 }
 
 async function getWorkoutStream(id){
+  const owner=userId();
+  if(!owner)throw new Error("Sign in to load workout streams.");
   if(streamCache.has(id))return streamCache.get(id);
-  const res=await client.from("activity_streams").select("stream_data").eq("activity_id",id).maybeSingle();
+  const res=await client.from("activity_streams").select("stream_data")
+    .eq("user_id",owner).eq("activity_id",id).maybeSingle();
+  if(owner!==userId())throw new Error("Account changed during workout loading.");
   if(res.error)throw new Error("Could not load workout stream: "+res.error.message);
   const stream=res.data?safeJson(res.data.stream_data,{}):{};
   streamCache.set(id,stream);return stream;
@@ -3228,8 +3270,10 @@ function profileForAi(){
   };
 }
 async function loadAiHistory(){
-  if(!client||!userId())return;
-  const res=await client.from("analysis_snapshots").select("*").eq("user_id",userId()).order("created_at",{ascending:false}).limit(10);
+  const owner=userId();
+  if(!client||!owner)return;
+  const res=await client.from("analysis_snapshots").select("*").eq("user_id",owner).order("created_at",{ascending:false}).limit(10);
+  if(owner!==userId())return;
   if(res.error){console.warn("Could not load AI history",res.error);aiHistory=[];return;}
   aiHistory=res.data||[];
   renderAiHistory();
