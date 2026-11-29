@@ -214,7 +214,7 @@ function clearAccountCaches(){
   activities=[];profile=null;currentPlan=[];aiHistory=[];
   selectedActivityId=null;selectedActivityIds=[];workoutComparisonRequest++;
   streamCache.clear();viewerStates={history:null,home:null};
-  mlModelReport=null;mlModelSignature=null;
+  mlModelReport=null;mlModelSignature=null;mlAnalysisBusy=false;
   aiContextDraft="";aiContextDirty=false;aiContextSaveTask=Promise.resolve();
   inheritedVitalsPending=Promise.resolve();
   ++hrZoneEstimateTicket;
@@ -332,7 +332,8 @@ function inheritedVitalIsValid(field,value){
   return v!=null&&(field==="apple_vo2max"?v>=15&&v<=90:v>=30&&v<=250);
 }
 async function inheritLatestWorkoutVitals(){
-  if(!client||!userId()||!activities.length)return 0;
+  const owner=userId();
+  if(!client||!owner||!activities.length)return 0;
   // Ascending chronological order: never borrow from a future workout.
   const ordered=activities.slice().sort((a,b)=>new Date(a.start_time)-new Date(b.start_time));
   const latest={},changes=[];
@@ -364,8 +365,9 @@ async function inheritLatestWorkoutVitals(){
   }
   let successful=0,failed=0;
   for(const {activity,update} of changes){
+    if(owner!==userId())return successful;
     const res=await client.from("activities").update(update)
-      .eq("id",activity.id).eq("user_id",userId());
+      .eq("id",activity.id).eq("user_id",owner);
     if(res.error){failed++;console.warn("Vital inheritance failed",activity.id,res.error);}
     else successful++;
   }
@@ -1933,12 +1935,14 @@ async function maybePersistDerivedMetrics(activity,rows){
 }
 
 async function enrichMetricsForActivities(rows){
+  const owner=userId();
   const todo=rows.filter(a=>safeJson(a.metrics_json,{}).advanced_metrics_version!=="web_v4");
   let done=0;
   for(const a of todo){
+    if(owner!==userId())break;
     try{
       const stream=await getWorkoutStream(a.id),built=buildStreamRows(stream);
-      if(built.length)await persistAdvancedMetrics(a,built);
+      if(owner===userId()&&built.length)await persistAdvancedMetrics(a,built);
     }catch(err){console.warn("Advanced metric enrichment failed",a.id,err);}
     done++;
     if(done%5===0)setSync("Derived advanced metrics "+done+" / "+todo.length+"…");
@@ -2127,6 +2131,7 @@ function mlErrorSummary(errors){
   };
 }
 async function computeMlModelReport(force=false){
+  const generation=accountGeneration;
   const weatherData=personalFatigueSamples(null,true);
   const basicData=personalFatigueSamples(null,false);
   const useWeather=weatherData.runIds.size>=8&&weatherData.samples.length>=Math.max(100,basicData.samples.length*.7);
@@ -2175,12 +2180,13 @@ async function computeMlModelReport(force=false){
         })).sort((a,b)=>b.importance-a.importance).slice(0,6);
       }
     }
+    if(generation!==accountGeneration)return null;
     mlModelReport=report;mlModelSignature=signature;
     renderMlAnalysis();
     return report;
   }finally{
-    mlAnalysisBusy=false;
-    if(status&&report.status!=="ready")status.textContent=report.reason||"Not enough data yet.";
+    if(generation===accountGeneration)mlAnalysisBusy=false;
+    if(generation===accountGeneration&&status&&report.status!=="ready")status.textContent=report.reason||"Not enough data yet.";
   }
 }
 function compactMlForAi(){
@@ -2243,12 +2249,15 @@ function fatigueScoreSummary(splits){
 
 
 async function applyPersonalFatigueEfficiency(){
+  const owner=userId();
   const report=await computeMlModelReport();
+  if(owner!==userId())return 0;
   const cutoff=daysAgo(180),candidates=activities.filter(a=>
     normalizeSport(a.sport_category||a.sport_type)==="run"&&new Date(a.start_time)>=cutoff
   );
   let changed=0;
   for(const a of candidates){
+    if(owner!==userId())return changed;
     const ownWeather=weatherNumbers(a);
     const canWeather=ownWeather.mean_temp_c!=null&&ownWeather.mean_humidity_pct!=null;
     // Compare and train on identical feature spaces. For runs without weather,
@@ -2296,7 +2305,7 @@ async function applyPersonalFatigueEfficiency(){
     mj.fatigue_efficiency_note=
       "100 = personal expected HR for GAP pace and prior fatigue, optionally weather-adjusted, using whole-run-excluded "+
       method+"; >100 means lower HR than expected. Predictive, not medical.";
-    const res=await client.from("activities").update({metrics_json:mj}).eq("id",a.id).eq("user_id",userId());
+    const res=await client.from("activities").update({metrics_json:mj}).eq("id",a.id).eq("user_id",owner);
     if(!res.error){a.metrics_json=mj;changed++;}
   }
   renderMlAnalysis();
@@ -2305,13 +2314,19 @@ async function applyPersonalFatigueEfficiency(){
 
 async function enrichMetricsInBackground(){
   if(metricsEnrichmentRunning||!client||!userId())return;
+  const owner=userId(),generation=accountGeneration;
   metricsEnrichmentRunning=true;
   try{
     const changed=await enrichMetricsForActivities(activities);
+    if(owner!==userId()||generation!==accountGeneration)return;
     setSync("Learning personal fatigue-adjusted HR reference…");
     const fatigueChanged=await applyPersonalFatigueEfficiency();
+    if(owner!==userId()||generation!==accountGeneration)return;
     if(changed||fatigueChanged){renderHistory();renderAnalysis();renderPlanner();}
-  }finally{metricsEnrichmentRunning=false;setSync("Synced");}
+  }finally{
+    metricsEnrichmentRunning=false;
+    if(generation===accountGeneration)setSync("Synced");
+  }
 }
 
 async function getWorkoutStream(id){
