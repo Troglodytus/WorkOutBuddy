@@ -149,7 +149,7 @@ function bindUi() {
   el("importFilesButton").addEventListener("click", importSelectedFiles);
   el("historySportFilter").addEventListener("change", renderHistory);
   el("historyPeriodFilter").addEventListener("change", renderHistory);
-  ["historyXMetric","historyYMetric","historyPlotType","historyColorBy"].forEach(id => el(id).addEventListener("change", renderHistory));
+  ["historyXMetric","historyYMetric","historyPlotType","historyColorBy","historyTrendType"].forEach(id => el(id).addEventListener("change", renderHistory));
   el("fullStatisticsToggle").addEventListener("change", renderHistory);
   el("refreshWeatherButton").addEventListener("click",()=>refreshAllWeather(false));
   el("clearWorkoutComparison").addEventListener("click",()=>{
@@ -1247,13 +1247,53 @@ function activityMetricKeys() {
   return Array.from(keys);
 }
 
+
+const HISTORY_METRIC_CATEGORIES=[
+  "Date & duration","Distance & elevation","Heart rate & training zones",
+  "Pace & speed","Training load & recovery","VO₂max & body",
+  "Power & cadence","Weather & environment","Other advanced metrics"
+];
+function metricCategory(key){
+  const k=key.toLowerCase();
+  if(k==="start_time" || /date|time_of_day|timestamp|elapsed_time|duration|moving_time|_time_s$/.test(k))
+    return "Date & duration";
+  if(/heart|(^|_)hr|_hr_|pulse|zone|z[1-6]_|rhr|heart_rate/.test(k))
+    return "Heart rate & training zones";
+  if(/pace|speed|velocity|split/.test(k))
+    return "Pace & speed";
+  if(/training_load|trimp|derived_load|fatigue|efficiency|recovery|readiness|stamina|impact|acute|chronic/.test(k))
+    return "Training load & recovery";
+  if(/vo2|vo₂|oxygen|body_weight|weight_kg|bmi|age_at|estimated_met/.test(k))
+    return "VO₂max & body";
+  if(/power|watt|cadence|step|stride|rpm|spm|variability/.test(k))
+    return "Power & cadence";
+  if(/weather|temp|humidity|wind|pressure|dew_point|rain|precip/.test(k))
+    return "Weather & environment";
+  if(/distance|elev|altitude|grade|ascent|descent|vertical|latitude|longitude|gps|slope/.test(k))
+    return "Distance & elevation";
+  return "Other advanced metrics";
+}
+function categorizedMetricOptions(keys){
+  const grouped=new Map(HISTORY_METRIC_CATEGORIES.map(name=>[name,[]]));
+  for(const key of keys){
+    const group=metricCategory(key);
+    grouped.get(group).push({key,label:humanMetricName(key)});
+  }
+  return HISTORY_METRIC_CATEGORIES.map(group=>{
+    const candidates=grouped.get(group).sort((a,b)=>a.label.localeCompare(b.label,undefined,{numeric:true,sensitivity:"base"}));
+    if(!candidates.length)return "";
+    return '<optgroup label="'+escapeHtml(group)+'">'+candidates.map(opt=>
+      '<option value="'+escapeHtml(opt.key)+'">'+escapeHtml(opt.label)+'</option>').join("")+'</optgroup>';
+  }).join("");
+}
+
 function populateHistoryMetricControls(){
   const keys=activityMetricKeys();
   const xSel=el("historyXMetric"), ySel=el("historyYMetric");
   const oldX=xSel.value||"start_time", oldY=ySel.value||"distance_km";
-  xSel.innerHTML=keys.map(k=>'<option value="'+escapeHtml(k)+'">'+escapeHtml(humanMetricName(k))+'</option>').join("");
+  xSel.innerHTML=categorizedMetricOptions(keys);
   const numeric=keys.filter(k=>!activityMetricIsDate(k));
-  ySel.innerHTML=numeric.map(k=>'<option value="'+escapeHtml(k)+'">'+escapeHtml(humanMetricName(k))+'</option>').join("");
+  ySel.innerHTML=categorizedMetricOptions(numeric);
   xSel.value=keys.includes(oldX)?oldX:"start_time";
   ySel.value=numeric.includes(oldY)?oldY:(numeric.includes("distance_km")?"distance_km":numeric[0]||"");
 }
@@ -1264,30 +1304,58 @@ function renderHistory() {
   renderWorkoutTable(rows);
   const xKey=el("historyXMetric").value, yKey=el("historyYMetric").value;
   const kind=el("historyPlotType").value, group=el("historyColorBy").value;
+  const trendType=el("historyTrendType").value;
+  const trendInfo=el("plotTrendSummary");
+  const isDate=activityMetricIsDate(xKey);
   const plottable=rows.map(a=>({a,x:activityMetricValue(a,xKey),y:activityMetricValue(a,yKey)}))
-    .filter(p=>(activityMetricIsDate(xKey)?!!p.x:n(p.x)!=null)&&n(p.y)!=null);
-  el("plotCoverage").textContent=rows.length+" workouts in selection · "+plottable.length+" have both selected metrics · "+plottable.length+" plotted";
+    .filter(p=>((isDate?Number.isFinite(new Date(p.x).getTime()):n(p.x)!=null)&&n(p.y)!=null));
+  el("plotCoverage").textContent=rows.length+" workouts in selection · "+plottable.length+
+    " have both selected metrics · "+plottable.length+" plotted";
   const groups=group==="sport"?Array.from(new Set(plottable.map(p=>normalizeSport(p.a.sport_category||p.a.sport_type)))):["all"];
-  const traces=[];
+  const colors={all:"#2563eb",run:"#2563eb",bike:"#16a34a",strength:"#e8792d",hike:"#8b5cf6",other:"#64748b"};
+  const traces=[],summaries=[];
   for(const g of groups){
     const sub=plottable.filter(p=>group!=="sport"||normalizeSport(p.a.sport_category||p.a.sport_type)===g)
       .sort((a,b)=>{
-        const ax=activityMetricIsDate(xKey)?new Date(a.x).getTime():n(a.x,0);
-        const bx=activityMetricIsDate(xKey)?new Date(b.x).getTime():n(b.x,0);
+        const ax=isDate?new Date(a.x).getTime():n(a.x,0);
+        const bx=isDate?new Date(b.x).getTime():n(b.x,0);
         return ax-bx;
       });
-    if(!sub.length) continue;
+    if(!sub.length)continue;
     const type=kind==="bar"?"bar":"scatter";
     const mode=kind==="scatter"?"markers":"lines+markers";
+    const color=colors[g]||colors.other;
     traces.push({
-      x:sub.map(p=>p.x),y:sub.map(p=>p.y),type,mode:type==="scatter"?mode:undefined,name:g==="all"?humanMetricName(yKey):g,
+      x:sub.map(p=>p.x),y:sub.map(p=>p.y),type,mode:type==="scatter"?mode:undefined,
+      marker:{color},line:{color,width:1.75},
+      name:g==="all"?humanMetricName(yKey):g,
       text:sub.map(p=>(p.a.name||p.a.sport_type||"Workout")+" · "+localDate(p.a.start_time)),
       hovertemplate:"%{text}<br>"+escapeHtml(humanMetricName(xKey))+": %{x}<br>"+escapeHtml(humanMetricName(yKey))+": %{y:.2f}<extra></extra>"
     });
+    if(trendType!=="none"){
+      const fit=window.WorkoutBuddyStatsTrend?.buildFit(sub,trendType,isDate);
+      if(fit&&fit.ok){
+        traces.push({x:fit.x,y:fit.y,type:"scatter",mode:"lines",name:(g==="all"?"Overall":g)+" "+
+          (trendType==="moving5"?"moving average":"regression"),
+          line:{color,width:3,dash:"dash"},hovertemplate:"Trend: %{y:.2f}<extra></extra>"});
+        const r2=fit.r2==null?"":(" · R² = "+fit.r2.toFixed(3));
+        summaries.push((g==="all"?"All selected workouts":g)+": "+fit.count+" points"+r2+(fit.note?" · "+fit.note:""));
+      }else summaries.push((g==="all"?"All selected workouts":g)+": "+
+        (fit?.reason||"Regression helper unavailable"));
+    }
   }
+  const descriptions={none:"",linear:"Linear regression",quadratic:"Quadratic regression",
+    exponential:"Exponential regression",logarithmic:"Logarithmic regression",
+    moving5:"Five-workout moving average"};
+  trendInfo.textContent=trendType==="none"?"Trendline disabled.":
+    descriptions[trendType]+": "+(summaries.join(" | ")||
+      "No workouts with both selected metrics.")+
+    (trendType==="moving5"?" Smoothing only, not a regression.":
+      " Fit is limited to the selected X range; R² measures in-sample fit, not predictive accuracy.");
   const reverseY=yKey.includes("pace_min_km");
   Plotly.react("historyPlot",traces,{
-    margin:{l:65,r:20,t:25,b:55},xaxis:{title:humanMetricName(xKey)},yaxis:{title:humanMetricName(yKey),autorange:reverseY?"reversed":true},
+    margin:{l:65,r:20,t:25,b:55},xaxis:{title:humanMetricName(xKey),type:isDate?"date":undefined},
+    yaxis:{title:humanMetricName(yKey),autorange:reverseY?"reversed":true},
     paper_bgcolor:"transparent",plot_bgcolor:"transparent",legend:{orientation:"h"}
   },{responsive:true,displaylogo:false});
 }
