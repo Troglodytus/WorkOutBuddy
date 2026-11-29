@@ -5,7 +5,6 @@
 window.WORKOUTBUDDY_CONFIG = {
   SUPABASE_URL: "https://hcaliawofeamfpnpyjai.supabase.co",
   SUPABASE_PUBLISHABLE_KEY: "sb_publishable_hdh4CIeKykasrnCZVTTt-w_ANXv_anS",
-  LOGIN_EMAIL: "daniel.eichleitner@gmail.com",
   TIMEZONE: "Europe/Vienna",
   COACH_FUNCTION: "coach"
 };
