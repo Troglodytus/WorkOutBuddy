@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0f172a">
   <title>WorkOutBuddy</title>
-  <link rel="stylesheet" href="./styles.css?v=1.0.9">
+  <link rel="stylesheet" href="./styles.css?v=1.1.0">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 </head>
 <body>
@@ -18,6 +18,9 @@
       <h1>WorkOutBuddy</h1>
       <p class="muted">Your workouts, training plan and analysis in one place.</p>
       <form id="loginForm">
+        <label>Email
+          <input id="emailInput" type="email" autocomplete="username" inputmode="email" placeholder="you@example.com" required>
+        </label>
         <label>Password
           <input id="passwordInput" type="password" autocomplete="current-password" required>
         </label>
@@ -141,6 +144,16 @@
               <option value="bar">Bar</option>
             </select>
           </label>
+          <label>Trendline
+            <select id="historyTrendType">
+              <option value="none">None</option>
+              <option value="linear">Linear regression</option>
+              <option value="quadratic">Quadratic regression</option>
+              <option value="exponential">Exponential regression</option>
+              <option value="logarithmic">Logarithmic regression</option>
+              <option value="moving5">Moving average (5 workouts)</option>
+            </select>
+          </label>
           <label>Group / color
             <select id="historyColorBy">
               <option value="none">None</option>
@@ -149,6 +162,7 @@
           </label>
         </div>
         <div id="plotCoverage" class="status"></div>
+        <div id="plotTrendSummary" class="muted small-note" aria-live="polite"></div>
         <div id="historyPlot" class="plot"></div>
         <label class="checkbox-label stats-full-toggle"><input id="fullStatisticsToggle" type="checkbox"> Full statistics</label>
         <div class="muted small-note">Enable to expose all advanced derived metrics from workout streams in the X/Y selectors and workout table.</div>
@@ -434,6 +448,7 @@
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <script src="./config.js?v=1.0.7"></script>
   <script src="./hr_zone_estimator.js?v=1.0.9"></script>
-  <script src="./app.js?v=1.0.9"></script>
+  <script src="./stats_trend.js?v=1.1.0"></script>
+  <script src="./app.js?v=1.1.0"></script>
 </body>
 </html>
