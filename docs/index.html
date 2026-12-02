@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0f172a">
   <title>WorkOutBuddy</title>
-  <link rel="stylesheet" href="./styles.css?v=1.1.0">
+  <link rel="stylesheet" href="./styles.css?v=1.2.0">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 </head>
 <body>
@@ -18,8 +18,9 @@
       <h1>WorkOutBuddy</h1>
       <p class="muted">Your workouts, training plan and analysis in one place.</p>
       <form id="loginForm">
-        <label>Email
-          <input id="emailInput" type="email" autocomplete="username" inputmode="email" placeholder="you@example.com" required>
+        <label>Username or email
+          <input id="emailInput" type="text" autocomplete="username" autocapitalize="none" spellcheck="false"
+            maxlength="254" placeholder="username or existing email" required>
         </label>
         <label>Password
           <input id="passwordInput" type="password" autocomplete="current-password" required>
@@ -434,10 +435,47 @@
           <label>Z5 max<input id="z5Max" type="number"></label>
         </div>
       </details>
+      <div class="account-security-panel">
+        <h3>Account security</h3>
+        <p class="muted small-note">Change your WorkoutBuddy password after confirming your username/email and current password.</p>
+        <button id="openChangePasswordButton" type="button" class="secondary">Change password</button>
+      </div>
       <div id="settingsStatus" class="status"></div>
       <div class="dialog-actions">
         <button type="button" id="settingsCancelButton" class="secondary">Cancel</button>
         <button type="submit" class="primary">Save settings</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="changePasswordDialog">
+    <form id="changePasswordForm" class="dialog-card password-dialog">
+      <div class="panel-head">
+        <div><div class="eyebrow">ACCOUNT SECURITY</div><h2>Change password</h2></div>
+        <button id="closeChangePasswordButton" type="button" class="icon-button" aria-label="Close">×</button>
+      </div>
+      <div id="changePasswordVerifyFields" class="password-fields">
+        <label>Username or email
+          <input id="changePasswordIdentifier" type="text" autocomplete="username" autocapitalize="none"
+            spellcheck="false" maxlength="254" required>
+        </label>
+        <label>Current password
+          <input id="changePasswordOld" type="password" autocomplete="current-password" required>
+        </label>
+      </div>
+      <div id="changePasswordNewFields" class="password-fields hidden">
+        <p class="muted small-note">Current password verified. Set a new password with at least 10 characters.</p>
+        <label>New password
+          <input id="changePasswordNew" type="password" autocomplete="new-password" minlength="10">
+        </label>
+        <label>Confirm new password
+          <input id="changePasswordConfirm" type="password" autocomplete="new-password" minlength="10">
+        </label>
+      </div>
+      <div id="changePasswordStatus" class="status" role="status" aria-live="polite"></div>
+      <div class="dialog-actions">
+        <button id="cancelChangePasswordButton" type="button" class="secondary">Cancel</button>
+        <button id="confirmChangePasswordButton" type="submit" class="primary">Verify current password</button>
       </div>
     </form>
   </dialog>
@@ -449,6 +487,6 @@
   <script src="./config.js?v=1.1.0"></script>
   <script src="./hr_zone_estimator.js?v=1.0.9"></script>
   <script src="./stats_trend.js?v=1.1.0"></script>
-  <script src="./app.js?v=1.1.0"></script>
+  <script src="./app.js?v=1.2.0"></script>
 </body>
 </html>
