@@ -2976,7 +2976,16 @@ function renderStreamViewer(rows,target,comparisonEntries=[]){
   const mapId=target==="home"?"homeRouteMap":"routeMap",plotId=target==="home"?"homeStreamPlot":"streamPlot",
     metricId=target==="home"?"homeRouteMetric":"historyRouteMetric",xId=target==="home"?"homeRouteXAxis":"historyRouteXAxis",
     legendId=target==="home"?"homeRouteLegend":"historyRouteLegend",readoutId=target==="home"?"homeCursorReadout":"historyCursorReadout";
-  const key=el(metricId).value||"pace_min_km",def=STREAM_METRICS[key],stats=streamMetricStats(rows,key),xKey=el(xId).value||"distance_km";
+  const choice=window.WorkoutBuddyViewerFallback.choose(
+    rows,el(metricId).value||"pace_min_km",el(xId).value||"distance_km",
+    comparisonEntries.map(entry=>entry.rows)
+  );
+  // A TCX/FIT recording can have HR/cadence/power and speed but no GPS
+  // positions or distance. Switch to time automatically, retain its profile.
+  const key=choice.metric,xKey=choice.xKey;
+  el(metricId).value=key;
+  el(xId).value=xKey;
+  const def=STREAM_METRICS[key],stats=streamMetricStats(rows,key);
   const vals=rows.map(r=>n(r[key])).filter(Number.isFinite);
 
   if(vals.length){
