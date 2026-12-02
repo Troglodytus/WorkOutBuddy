@@ -10,6 +10,8 @@ let client = null;
 let session = null;
 let activeAccountId = null;
 let accountGeneration = 0;
+let passwordChangeVerified = null;
+let lastLoginIdentifier = "";
 let activities = [];
 let profile = null;
 let selectedActivityId = null;
@@ -192,25 +194,155 @@ function bindUi() {
   el("settingsCloseButton").addEventListener("click", () => el("settingsDialog").close());
   el("settingsCancelButton").addEventListener("click", () => el("settingsDialog").close());
   el("settingsForm").addEventListener("submit", saveSettings);
+  el("openChangePasswordButton").addEventListener("click",openChangePassword);
+  el("closeChangePasswordButton").addEventListener("click",closeChangePassword);
+  el("cancelChangePasswordButton").addEventListener("click",closeChangePassword);
+  el("changePasswordDialog").addEventListener("close",resetChangePassword);
+  el("changePasswordForm").addEventListener("submit",submitChangePassword);
 }
 
-async function onLogin(event) {
+function normalizedLoginIdentifier(value){
+  return String(value||"").trim().toLowerCase();
+}
+function isUsernameIdentifier(identifier){
+  return /^[a-z][a-z0-9._-]{2,31}$/.test(identifier);
+}
+async function verifyUsernamePassword(identifier,password){
+  const res=await client.functions.invoke("username-login",{
+    body:{username:identifier,password,mode:"verify"}
+  });
+  return !res.error&&res.data?.verified===true;
+}
+async function verifyEmailPassword(email,password,expectedOwner){
+  // Separate non-persistent auth client: re-entering the old password must
+  // never replace the currently logged-in workout owner's browser session.
+  const isolated=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_PUBLISHABLE_KEY,{
+    auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
+  });
+  const result=await isolated.auth.signInWithPassword({email,password});
+  return !result.error&&result.data?.user?.id===expectedOwner;
+}
+async function onLogin(event){
   event.preventDefault();
-  if (!client) return;
-  el("loginStatus").textContent = "Signing in…";
-  const password = el("passwordInput").value;
-  const email = el("emailInput").value.trim();
-  if(!email){el("loginStatus").textContent="Enter your email address.";return;}
-  const result = await client.auth.signInWithPassword({email,password});
-  if (result.error) {
-    el("loginStatus").textContent = result.error.message;
-  } else {
-    el("passwordInput").value = "";
-    el("loginStatus").textContent = "Loading your account…";
+  if(!client)return;
+  const identifier=normalizedLoginIdentifier(el("emailInput").value);
+  const password=el("passwordInput").value;
+  const status=el("loginStatus");
+  if(!identifier||!password){status.textContent="Enter username/email and password.";return;}
+  status.textContent="Signing in…";
+  try{
+    let result;
+    if(identifier.includes("@")){
+      result=await client.auth.signInWithPassword({email:identifier,password});
+    }else if(isUsernameIdentifier(identifier)){
+      const answer=await client.functions.invoke("username-login",{
+        body:{username:identifier,password,mode:"login"}
+      });
+      if(answer.error||!answer.data?.access_token||!answer.data?.refresh_token){
+        status.textContent="Invalid username or password, or username login is unavailable.";
+        return;
+      }
+      result=await client.auth.setSession({
+        access_token:answer.data.access_token,refresh_token:answer.data.refresh_token
+      });
+    }else{
+      status.textContent="Enter a valid username (3–32 characters) or email.";
+      return;
+    }
+    if(result.error){status.textContent="Sign-in failed: "+result.error.message;return;}
+    lastLoginIdentifier=identifier;
+    el("passwordInput").value="";
+    status.textContent="Loading your account…";
+  }catch(error){
+    status.textContent="Sign-in unavailable. Please try again.";
+    console.warn("WorkoutBuddy sign-in failed",error);
   }
+}
+function resetChangePassword(){
+  passwordChangeVerified=null;
+  const form=el("changePasswordForm");if(form)form.reset();
+  el("changePasswordVerifyFields").classList.remove("hidden");
+  el("changePasswordNewFields").classList.add("hidden");
+  el("changePasswordIdentifier").required=true;
+  el("changePasswordOld").required=true;
+  el("changePasswordNew").required=false;
+  el("changePasswordConfirm").required=false;
+  el("confirmChangePasswordButton").textContent="Verify current password";
+  el("confirmChangePasswordButton").disabled=false;
+  el("changePasswordStatus").textContent="";
+}
+function openChangePassword(){
+  if(!userId())return;
+  resetChangePassword();
+  // For a refreshed session with unknown login alias, require re-entry.
+  el("changePasswordIdentifier").value=lastLoginIdentifier;
+  el("changePasswordDialog").showModal();
+}
+function closeChangePassword(){
+  el("changePasswordDialog").close();
+  resetChangePassword();
+}
+async function submitChangePassword(event){
+  event.preventDefault();
+  if(!client||!userId())return;
+  const owner=userId(),generation=accountGeneration;
+  const status=el("changePasswordStatus"),submit=el("confirmChangePasswordButton");
+  submit.disabled=true;
+  try{
+    if(!passwordChangeVerified){
+      const identifier=normalizedLoginIdentifier(el("changePasswordIdentifier").value);
+      const oldPassword=el("changePasswordOld").value;
+      if(!identifier||!oldPassword){status.textContent="Enter your login and current password.";return;}
+      status.textContent="Verifying current password…";
+      let verified=false;
+      if(identifier.includes("@")){
+        verified=await verifyEmailPassword(identifier,oldPassword,owner);
+      }else if(isUsernameIdentifier(identifier)){
+        verified=await verifyUsernamePassword(identifier,oldPassword);
+      }
+      if(owner!==userId()||generation!==accountGeneration){status.textContent="Account changed. Start again.";return;}
+      if(!verified){status.textContent="Username/email or current password is incorrect.";return;}
+      passwordChangeVerified={owner,generation,identifier,oldPassword};
+      el("changePasswordOld").value="";
+      el("changePasswordVerifyFields").classList.add("hidden");
+      el("changePasswordNewFields").classList.remove("hidden");
+      el("changePasswordIdentifier").required=false;
+      el("changePasswordOld").required=false;
+      el("changePasswordNew").required=true;
+      el("changePasswordConfirm").required=true;
+      submit.textContent="Save new password";
+      status.textContent="Current password verified.";
+    }else{
+      if(passwordChangeVerified.owner!==userId()||
+         passwordChangeVerified.generation!==accountGeneration){
+        status.textContent="Account changed. Start again.";resetChangePassword();return;
+      }
+      const newPassword=el("changePasswordNew").value;
+      const confirmation=el("changePasswordConfirm").value;
+      if(newPassword.length<10){status.textContent="Choose at least 10 characters.";return;}
+      if(newPassword!==confirmation){status.textContent="New passwords do not match.";return;}
+      if(newPassword===passwordChangeVerified.oldPassword){
+        status.textContent="Choose a password different from your current one.";return;
+      }
+      status.textContent="Updating password securely…";
+      const result=await client.auth.updateUser({
+        password:newPassword,current_password:passwordChangeVerified.oldPassword
+      });
+      if(owner!==userId()||generation!==accountGeneration){resetChangePassword();return;}
+      if(result.error){status.textContent="Password update failed: "+result.error.message;return;}
+      resetChangePassword();
+      el("changePasswordDialog").close();
+      toast("Password updated successfully. Use your new password at the next login.");
+    }
+  }catch(error){
+    if(owner===userId())status.textContent="Could not verify or update password. Please retry.";
+    console.warn("Account password update failed",error);
+  }finally{submit.disabled=false;}
 }
 
 function clearAccountCaches(){
+  passwordChangeVerified=null;lastLoginIdentifier="";
+  if(el("changePasswordDialog")?.open)el("changePasswordDialog").close();
   activities=[];profile=null;currentPlan=[];aiHistory=[];
   selectedActivityId=null;selectedActivityIds=[];workoutComparisonRequest++;
   streamCache.clear();viewerStates={history:null,home:null};
@@ -2844,7 +2976,16 @@ function renderStreamViewer(rows,target,comparisonEntries=[]){
   const mapId=target==="home"?"homeRouteMap":"routeMap",plotId=target==="home"?"homeStreamPlot":"streamPlot",
     metricId=target==="home"?"homeRouteMetric":"historyRouteMetric",xId=target==="home"?"homeRouteXAxis":"historyRouteXAxis",
     legendId=target==="home"?"homeRouteLegend":"historyRouteLegend",readoutId=target==="home"?"homeCursorReadout":"historyCursorReadout";
-  const key=el(metricId).value||"pace_min_km",def=STREAM_METRICS[key],stats=streamMetricStats(rows,key),xKey=el(xId).value||"distance_km";
+  const choice=window.WorkoutBuddyViewerFallback.choose(
+    rows,el(metricId).value||"pace_min_km",el(xId).value||"distance_km",
+    comparisonEntries.map(entry=>entry.rows)
+  );
+  // A TCX/FIT recording can have HR/cadence/power and speed but no GPS
+  // positions or distance. Switch to time automatically, retain its profile.
+  const key=choice.metric,xKey=choice.xKey;
+  el(metricId).value=key;
+  el(xId).value=xKey;
+  const def=STREAM_METRICS[key],stats=streamMetricStats(rows,key);
   const vals=rows.map(r=>n(r[key])).filter(Number.isFinite);
 
   if(vals.length){
@@ -2865,10 +3006,9 @@ function renderStreamViewer(rows,target,comparisonEntries=[]){
   viewerStates[target]=state;
 
   const gps=rows.filter(r=>r.lat!=null&&r.lon!=null);
-  const secondaryGps=comparisonEntries.map(e=>e.rows.filter(r=>r.lat!=null&&r.lon!=null))
-    .find(coords=>coords.length>=2)||[];
-  const mapBoundsGps=gps.length>=2?gps:secondaryGps;
-  if(mapBoundsGps.length>=2){
+  // Only the primary workout controls map visibility. A non-GPS primary
+  // must not open a route map solely because a comparison workout has GPS.
+  if(gps.length>=2){
     el(mapId).classList.remove("hidden");
     const map=L.map(mapId,{renderer:L.canvas({padding:.5})});routeMaps[target]=map;state.map=map;
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"&copy; OpenStreetMap"}).addTo(map);
@@ -2889,7 +3029,7 @@ function renderStreamViewer(rows,target,comparisonEntries=[]){
       L.circleMarker([gps[0].lat,gps[0].lon],{radius:5,weight:2,color:"#166534",fillColor:"#ffffff",fillOpacity:1}).bindTooltip("Primary start").addTo(map);
       L.circleMarker([gps[gps.length-1].lat,gps[gps.length-1].lon],{radius:5,weight:2,color:"#991b1b",fillColor:"#ffffff",fillOpacity:1}).bindTooltip("Primary finish").addTo(map);
     }
-    map.fitBounds(mapBoundsGps.map(r=>[r.lat,r.lon]),{padding:[18,18]});
+    map.fitBounds(gps.map(r=>[r.lat,r.lon]),{padding:[18,18]});
     map.on("click",e=>{const r=nearestGpsRow(rows,e.latlng);if(r)updateViewerCursor(target,r);});
     let lastMapFollow=0;
     map.on("mousemove",e=>{
