@@ -10,7 +10,7 @@
     const valid=(key,xKey)=>sets.some(list=>
       list.filter(r=>finite(r?.[xKey])&&finite(r?.[key])).length>=2
     );
-    const distanceAvailable=sets.some(list=>list.filter(r=>finite(r?.distance_km)).length>=2);
+    const distanceAvailable=sets.some(list=>{const values=list.map(r=>finite(r?.distance_km)?Number(r.distance_km):null).filter(v=>v!==null);return values.length>=2&&Math.max(...values)-Math.min(...values)>0.001;});
     const xKey=selectedAxis==="distance_km"&&distanceAvailable?"distance_km":"time_min";
     const choices=[selectedMetric,...preference].filter((value,i,all)=>value&&all.indexOf(value)===i);
     const metric=choices.find(key=>valid(key,xKey))||selectedMetric||"heart_rate";
