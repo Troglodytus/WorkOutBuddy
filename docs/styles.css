@@ -184,3 +184,13 @@ html,body{width:100%;max-width:100%;overflow-x:hidden}
 .stats-toolbar select optgroup{font-style:normal;font-weight:700}
 .login-card input[type="email"]{box-sizing:border-box;width:100%}
 @media(max-width:620px){.stats-toolbar label{min-width:min(100%,165px);flex:1 1 43%}.stats-toolbar select{max-width:100%}}
+
+/* Password change: two-stage verification and secure new-password entry. */
+.account-security-panel{margin-top:16px;border-top:1px solid var(--line);padding:16px 0 6px}
+.account-security-panel h3{margin:0 0 6px;font-size:1rem}
+.account-security-panel .small-note{margin:0 0 10px}
+.password-dialog{width:min(440px,calc(100vw - 32px));box-sizing:border-box}
+.password-fields{display:grid;gap:14px;margin:18px 0}
+.password-fields label{display:grid;gap:6px;min-width:0}
+.password-fields input{width:100%;box-sizing:border-box}
+.password-dialog .dialog-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
