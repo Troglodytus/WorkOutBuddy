@@ -3006,10 +3006,9 @@ function renderStreamViewer(rows,target,comparisonEntries=[]){
   viewerStates[target]=state;
 
   const gps=rows.filter(r=>r.lat!=null&&r.lon!=null);
-  const secondaryGps=comparisonEntries.map(e=>e.rows.filter(r=>r.lat!=null&&r.lon!=null))
-    .find(coords=>coords.length>=2)||[];
-  const mapBoundsGps=gps.length>=2?gps:secondaryGps;
-  if(mapBoundsGps.length>=2){
+  // Only the primary workout controls map visibility. A non-GPS primary
+  // must not open a route map solely because a comparison workout has GPS.
+  if(gps.length>=2){
     el(mapId).classList.remove("hidden");
     const map=L.map(mapId,{renderer:L.canvas({padding:.5})});routeMaps[target]=map;state.map=map;
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"&copy; OpenStreetMap"}).addTo(map);
@@ -3030,7 +3029,7 @@ function renderStreamViewer(rows,target,comparisonEntries=[]){
       L.circleMarker([gps[0].lat,gps[0].lon],{radius:5,weight:2,color:"#166534",fillColor:"#ffffff",fillOpacity:1}).bindTooltip("Primary start").addTo(map);
       L.circleMarker([gps[gps.length-1].lat,gps[gps.length-1].lon],{radius:5,weight:2,color:"#991b1b",fillColor:"#ffffff",fillOpacity:1}).bindTooltip("Primary finish").addTo(map);
     }
-    map.fitBounds(mapBoundsGps.map(r=>[r.lat,r.lon]),{padding:[18,18]});
+    map.fitBounds(gps.map(r=>[r.lat,r.lon]),{padding:[18,18]});
     map.on("click",e=>{const r=nearestGpsRow(rows,e.latlng);if(r)updateViewerCursor(target,r);});
     let lastMapFollow=0;
     map.on("mousemove",e=>{
