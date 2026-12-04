@@ -1539,7 +1539,7 @@ function activityMetricKeys() {
     }
     const mj=safeJson(a.metrics_json,{});
     for(const [k,v] of Object.entries(mj)){
-      if(n(v)!=null)keys.add("metrics."+k);
+      if(k!=="calories_kcal"&&n(v)!=null)keys.add("metrics."+k);
     }
   }
   return Array.from(keys);
@@ -1669,6 +1669,7 @@ function fullTableMetricKeys(rows){
   for(const a of rows){
     const mj=safeJson(a.metrics_json,{});
     for(const [k,v] of Object.entries(mj)){
+      if(k==="calories_kcal")continue;
       if(n(v)!=null&&!seen.has("metrics."+k)){keys.push("metrics."+k);seen.add("metrics."+k);}
     }
   }
@@ -4161,6 +4162,16 @@ async function importTcx(file) {
     if(parsed.activity.apple_vo2max==null&&existing.apple_vo2max!=null)parsed.activity.apple_vo2max=existing.apple_vo2max;
     if(parsed.activity.body_weight_kg==null&&existing.body_weight_kg!=null)parsed.activity.body_weight_kg=existing.body_weight_kg;
     parsed.activity.metrics_json={...safeJson(existing.metrics_json,{}),...safeJson(parsed.activity.metrics_json,{})};
+    // A replacement format may omit calories (e.g. GPX) even when the prior
+    // recording contained a device-reported energy value. Keep that value.
+    if(parsed.activity.metrics_json.calories_kcal==null){
+      const recorded=activityCaloriesKcal(existing);
+      if(recorded!==null){
+        parsed.activity.metrics_json.calories_kcal=recorded;
+        parsed.activity.metrics_json.calories_source=
+          safeJson(existing.metrics_json,{}).calories_source||"preserved_previous_import";
+      }
+    }
 
     const upd=await client.from("activities").update(parsed.activity).eq("id",existing.id).eq("user_id",userId()).select("id").single();
     if(upd.error)throw upd.error;
