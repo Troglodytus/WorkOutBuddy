@@ -10,6 +10,8 @@ let client = null;
 let session = null;
 let activeAccountId = null;
 let accountGeneration = 0;
+let caloriesBackfillRunning = false;
+let caloriesBackfillGeneration = 0;
 let passwordChangeVerified = null;
 let lastLoginIdentifier = "";
 let activities = [];
@@ -154,6 +156,7 @@ function bindUi() {
   ["historyXMetric","historyYMetric","historyPlotType","historyColorBy","historyTrendType"].forEach(id => el(id).addEventListener("change", renderHistory));
   el("fullStatisticsToggle").addEventListener("change", renderHistory);
   el("refreshWeatherButton").addEventListener("click",()=>refreshAllWeather(false));
+  el("recoverCaloriesButton").addEventListener("click",()=>void backfillCaloriesInBackground(true));
   el("clearWorkoutComparison").addEventListener("click",()=>{
     selectedActivityIds=[];selectedActivityId=null;workoutComparisonRequest++;
     renderWorkoutTable(filteredActivities());
@@ -342,6 +345,9 @@ async function submitChangePassword(event){
 
 function clearAccountCaches(){
   passwordChangeVerified=null;lastLoginIdentifier="";
+  ++caloriesBackfillGeneration;
+  caloriesBackfillRunning=false;
+  if(el("calorieRecoveryStatus"))el("calorieRecoveryStatus").textContent="";
   if(el("changePasswordDialog")?.open)el("changePasswordDialog").close();
   activities=[];profile=null;currentPlan=[];aiHistory=[];
   selectedActivityId=null;selectedActivityIds=[];workoutComparisonRequest++;
@@ -399,8 +405,11 @@ async function enterApp(generation,owner){
   void refreshHrZoneEstimation();
   scheduleWorkoutPlotResize();
   setSync("Synced");
-  inheritedVitalsPending.then(()=>{
-    if(generation===accountGeneration&&owner===userId())void enrichMetricsInBackground();
+  inheritedVitalsPending.then(async()=>{
+    if(generation!==accountGeneration||owner!==userId())return;
+    try{await enrichMetricsInBackground();}
+    catch(error){console.warn("Metrics enrichment failed before calorie recovery",error);}
+    if(generation===accountGeneration&&owner===userId())void backfillCaloriesInBackground();
   });
 }
 
@@ -534,6 +543,101 @@ async function loadActivities(){
   });
 }
 
+
+function calorieRecoveryStatus(message){
+  const node=el("calorieRecoveryStatus");
+  if(node)node.textContent=message;
+}
+async function extractSavedFileCalories(file,path){
+  const lower=String(path||"").toLowerCase();
+  if(lower.endsWith(".tcx")){
+    const xml=new DOMParser().parseFromString(await file.text(),"application/xml");
+    if(xml.querySelector("parsererror"))throw new Error("Stored TCX XML could not be parsed.");
+    return window.WorkoutBuddyCalories.tcxCalories(xml);
+  }
+  if(lower.endsWith(".fit")){
+    const fitFile=new File([file],"recovery.fit",{type:"application/octet-stream"});
+    const fit=await decodeFitWorkout(fitFile);
+    return fit.calories||{value:null,source:null};
+  }
+  // GPX does not standardize exercise calorie totals.
+  return {value:null,source:null};
+}
+async function backfillCaloriesInBackground(manual=false){
+  const owner=userId(),generation=accountGeneration;
+  if(!client||!owner||caloriesBackfillRunning)return;
+  const thisRun=++caloriesBackfillGeneration;
+  const pending=activities.filter(a=>{
+    const m=safeJson(a.metrics_json,{});
+    return a.raw_file_path&&activityCaloriesKcal(a)===null&&m.calories_checked_version!==1;
+  });
+  const button=el("recoverCaloriesButton");
+  if(!pending.length){
+    const recorded=activities.filter(a=>activityCaloriesKcal(a)!==null).length;
+    calorieRecoveryStatus("Recorded calories available for "+recorded+"/"+activities.length+
+      " workouts. Remaining workouts had no calorie total in their file or no original file was stored.");
+    return;
+  }
+  caloriesBackfillRunning=true;
+  if(button)button.disabled=true;
+  let found=0,checked=0,errors=0;
+  try{
+    for(const activity of pending){
+      if(thisRun!==caloriesBackfillGeneration||generation!==accountGeneration||owner!==userId())return;
+      calorieRecoveryStatus("Recovering calories from saved workout files: "+
+        checked+"/"+pending.length+" checked · "+found+" recovered"+
+        (errors?" · "+errors+" unavailable":""));
+      try{
+        const saved=await client.storage.from("workout-files").download(activity.raw_file_path);
+        if(saved.error)throw saved.error;
+        const result=await extractSavedFileCalories(saved.data,activity.raw_file_path);
+        if(thisRun!==caloriesBackfillGeneration||generation!==accountGeneration||owner!==userId())return;
+        // Re-read the current JSON so this never overwrites newer derived
+        // metrics or manually entered workout data.
+        const current=await client.from("activities").select("metrics_json")
+          .eq("id",activity.id).eq("user_id",owner).single();
+        if(current.error)throw current.error;
+        if(thisRun!==caloriesBackfillGeneration||generation!==accountGeneration||owner!==userId())return;
+        const merged={...safeJson(current.data.metrics_json,{}),
+          calories_kcal:result.value,
+          calories_source:result.source||"not_in_file",
+          calories_checked_version:1};
+        const updated=await client.from("activities").update({metrics_json:merged})
+          .eq("id",activity.id).eq("user_id",owner).select("metrics_json").single();
+        if(updated.error)throw updated.error;
+        if(thisRun!==caloriesBackfillGeneration||generation!==accountGeneration||owner!==userId())return;
+        activity.metrics_json=updated.data.metrics_json;
+        if(result.value!==null)found++;
+      }catch(error){
+        errors++;
+        console.warn("Could not recover calorie total from saved workout",activity.id,error);
+      }
+      checked++;
+      if(checked%6===0){
+        renderQuickStats();
+        renderRecent();
+        renderHistory();
+      }
+    }
+    if(thisRun!==caloriesBackfillGeneration||generation!==accountGeneration||owner!==userId())return;
+    renderQuickStats();
+    renderRecent();
+    renderHistory();
+    if(selectedActivityId)void showWorkout(selectedActivityId,"history");
+    if(activities[0])void showWorkout(activities[0].id,"home");
+    const count=activities.filter(a=>activityCaloriesKcal(a)!==null).length;
+    calorieRecoveryStatus("Recorded calories: "+count+"/"+activities.length+
+      " workouts · "+checked+" files checked"+
+      (errors?" · "+errors+" could not be read (retry available)":"")+
+      ". Missing values are shown as —.");
+  }finally{
+    if(thisRun===caloriesBackfillGeneration){
+      caloriesBackfillRunning=false;
+      if(button)button.disabled=false;
+    }
+  }
+}
+
 function renderAll() {
   renderHome();
   renderHistory();
@@ -624,11 +728,14 @@ function renderQuickStats() {
   const year = new Date().getFullYear();
   const ytd = activities.filter(a => new Date(a.start_time).getFullYear() === year);
   const elev = sum(ytd.map(a => n(a.elevation_gain_m,0)));
+  const caloriesYear=ytd.map(activityCaloriesKcal).filter(x=>x!=null);
   const values = [
     [activities.filter(a => new Date(a.start_time)>=daysAgo(7)).length,"workouts · 7 d"],
     [c.runKm7.toFixed(1)+" km","running · 7 d"],
     [Math.round(c.load7),"load · 7 d"],
-    [Math.round(elev)+" m","elevation · "+year]
+    [Math.round(elev)+" m","elevation · "+year],
+    [caloriesYear.length?Math.round(sum(caloriesYear)).toLocaleString()+" kcal":"—",
+      "recorded calories · "+year+(caloriesYear.length<ytd.length?" ("+caloriesYear.length+"/"+ytd.length+" workouts)":"")]
   ];
   el("quickStats").innerHTML = values.map(v => '<div class="metric"><div class="metric-value">'+escapeHtml(v[0])+'</div><div class="metric-label">'+escapeHtml(v[1])+"</div></div>").join("");
 }
@@ -1333,7 +1440,9 @@ function workoutRow(a, clickable=true) {
   const sport = normalizeSport(a.sport_category || a.sport_type);
   const km = distanceKm(a);
   const mins = durationMin(a);
-  const meta = km > .05 ? km.toFixed(1)+" km · "+Math.round(mins)+" min" : Math.round(mins)+" min";
+  const calories=activityCaloriesKcal(a);
+  const meta=(km > .05 ? km.toFixed(1)+" km · "+Math.round(mins)+" min" : Math.round(mins)+" min")+
+    (calories!==null?" · "+Math.round(calories)+" kcal":"");
   return '<div class="workout-row '+(clickable?"clickable":"")+'" '+(clickable?'data-activity-id="'+escapeHtml(a.id)+'"':"")+'>'+
     '<div class="workout-date">'+escapeHtml(localDate(a.start_time))+'</div>'+
     '<div><span class="sport-pill">'+escapeHtml(sport)+'</span></div>'+
@@ -1380,10 +1489,14 @@ function filteredActivities() {
   return rows;
 }
 
+function activityCaloriesKcal(a){
+  const metadata=safeJson(a&&a.metrics_json,{});
+  return window.WorkoutBuddyCalories?.nonnegative(metadata.calories_kcal??a?.calories_kcal)??null;
+}
 function humanMetricName(key) {
   const known={
     start_time:"Date / time",distance_km:"Distance (km)",duration_min:"Duration (min)",moving_time_min:"Moving time (min)",
-    derived_load:"Training load",avg_hr:"Average HR",max_hr:"Maximum HR",avg_pace_min_km:"Pace (min/km)",
+    derived_load:"Training load",calories_kcal:"Calories burned (kcal)",avg_hr:"Average HR",max_hr:"Maximum HR",avg_pace_min_km:"Pace (min/km)",
     avg_gap_pace_min_km:"Gradient-adjusted pace (min/km)",elevation_gain_m:"Elevation gain (m)",elevation_loss_m:"Elevation loss (m)",
     apple_vo2max:"Apple VO₂max",own_vo2max_estimate:"Gradient-normalized VO₂max estimate",estimated_vo2max:"Estimated VO₂max",
     body_weight_kg:"Body weight (kg)",training_load_score:"Training load score",trimp_score:"TRIMP",
@@ -1402,6 +1515,7 @@ function activityMetricValue(a,key) {
   if(key==="duration_min") return n(a.duration_s)!=null?n(a.duration_s)/60:null;
   if(key==="moving_time_min") return (n(a.moving_time_s)??n(a.duration_s))!=null?(n(a.moving_time_s)??n(a.duration_s))/60:null;
   if(key==="derived_load") return derivedLoad(a);
+  if(key==="calories_kcal") return activityCaloriesKcal(a);
   if(/^z[1-5]_min$/.test(key)) return n(a[key.replace("_min","_s")])!=null?n(a[key.replace("_min","_s")])/60:null;
   if(key.startsWith("metrics.")) return n(safeJson(a.metrics_json,{})[key.slice(8)]);
   return n(a[key]);
@@ -1411,7 +1525,7 @@ function activityMetricIsDate(key){ return key==="start_time"; }
 function coreActivityMetricKeys(){
   return [
     "start_time","distance_km","duration_min","moving_time_min","avg_pace_min_km","avg_gap_pace_min_km",
-    "avg_hr","max_hr","elevation_gain_m","derived_load","training_load_score","trimp_score",
+    "avg_hr","max_hr","elevation_gain_m","calories_kcal","derived_load","training_load_score","trimp_score",
     "apple_vo2max","own_vo2max_estimate","body_weight_kg","average_power","normalized_power","cadence_spm",
     "hr_efficiency_drift_pct","gap_hr_efficiency_drift_pct","easy_zone_fraction","hard_zone_fraction"
   ];
@@ -1429,7 +1543,7 @@ function activityMetricKeys() {
     }
     const mj=safeJson(a.metrics_json,{});
     for(const [k,v] of Object.entries(mj)){
-      if(n(v)!=null)keys.add("metrics."+k);
+      if(k!=="calories_kcal"&&n(v)!=null)keys.add("metrics."+k);
     }
   }
   return Array.from(keys);
@@ -1449,7 +1563,7 @@ function metricCategory(key){
     return "Heart rate & training zones";
   if(/pace|speed|velocity|split/.test(k))
     return "Pace & speed";
-  if(/training_load|trimp|derived_load|fatigue|efficiency|recovery|readiness|stamina|impact|acute|chronic/.test(k))
+  if(/calori|kcal|energy|training_load|trimp|derived_load|fatigue|efficiency|recovery|readiness|stamina|impact|acute|chronic/.test(k))
     return "Training load & recovery";
   if(/vo2|vo₂|oxygen|body_weight|weight_kg|bmi|age_at|estimated_met/.test(k))
     return "VO₂max & body";
@@ -1559,6 +1673,7 @@ function fullTableMetricKeys(rows){
   for(const a of rows){
     const mj=safeJson(a.metrics_json,{});
     for(const [k,v] of Object.entries(mj)){
+      if(k==="calories_kcal")continue;
       if(n(v)!=null&&!seen.has("metrics."+k)){keys.push("metrics."+k);seen.add("metrics."+k);}
     }
   }
@@ -1618,14 +1733,14 @@ function renderWorkoutTable(rows){
   renderComparisonSelection();
   if(!rows.length){wrap.innerHTML='<div class="muted" style="padding:14px">No workouts match these filters.</div>';return;}
   const extras=fullTableMetricKeys(rows);
-  const head=["Compare","Date","Sport","Name","Distance","Duration","Pace","GAP","Avg HR","Max HR","Elevation","Power","Cadence","Load","VO₂ est.","Apple VO₂max","Weight",...extras.map(humanMetricName)];
+  const head=["Compare","Date","Sport","Name","Distance","Duration","Calories","Pace","GAP","Avg HR","Max HR","Elevation","Power","Cadence","Load","VO₂ est.","Apple VO₂max","Weight",...extras.map(humanMetricName)];
   const body=rows.map(a=>{
     const selected=selectedActivityIds.includes(a.id)?" selected":"";
     const extraCells=extras.map(k=>'<td class="advanced-metric">'+escapeHtml(tableMetricText(a,k))+'</td>').join("");
     return '<tr class="workout-table-row'+selected+'" data-activity-id="'+escapeHtml(a.id)+'">'+
       '<td><input type="checkbox" class="compare-checkbox" aria-label="Compare '+escapeHtml(a.name||"workout")+'" data-id="'+escapeHtml(a.id)+'" '+(selectedActivityIds.includes(a.id)?"checked":"")+'></td>'+
       '<td>'+escapeHtml(localDate(a.start_time))+'</td><td>'+escapeHtml(a.sport_type||a.sport_category||"—")+'</td><td>'+escapeHtml(a.name||"Workout")+'</td>'+
-      '<td>'+escapeHtml(fmt(distanceKm(a),2," km"))+'</td><td>'+escapeHtml(fmt(durationMin(a),0," min"))+'</td><td>'+escapeHtml(fmtPace(a.avg_pace_min_km))+'</td>'+
+      '<td>'+escapeHtml(fmt(distanceKm(a),2," km"))+'</td><td>'+escapeHtml(fmt(durationMin(a),0," min"))+'</td><td>'+escapeHtml(fmt(activityCaloriesKcal(a),0," kcal"))+'</td><td>'+escapeHtml(fmtPace(a.avg_pace_min_km))+'</td>'+
       '<td>'+escapeHtml(fmtPace(a.avg_gap_pace_min_km))+'</td><td>'+escapeHtml(fmt(a.avg_hr,0))+'</td><td>'+escapeHtml(fmt(a.max_hr,0))+'</td>'+
       '<td>'+escapeHtml(fmt(a.elevation_gain_m,0," m"))+'</td><td>'+escapeHtml(fmt(a.average_power,0," W"))+'</td><td>'+escapeHtml(fmt(a.cadence_spm,0))+'</td>'+
       '<td>'+escapeHtml(fmt(derivedLoad(a),1))+'</td><td>'+escapeHtml(fmt(a.own_vo2max_estimate??a.estimated_vo2max,1))+'</td>'+
@@ -2725,6 +2840,7 @@ async function renderLatestWorkout(){
 function workoutComparisonMetrics(a){
   const mj=safeJson(a.metrics_json,{}),w=weatherNumbers(a);
   const out=[
+    ["Calories burned",activityCaloriesKcal(a)," kcal",0],
     ["Max HR",n(a.max_hr)," bpm",0],
     ["Pace",n(a.avg_pace_min_km)," min/km",null],
     ["Gradient-adjusted pace",n(a.avg_gap_pace_min_km)," min/km",null],
@@ -2807,6 +2923,7 @@ function renderComparedWorkoutDetails(entries,target,derived={}){
     {label:"Type",values:all.map(a=>a.sport_type||a.sport_category||"—")},
     {label:"Distance",values:all.map(distanceKm),unit:" km",digits:2},
     {label:"Duration",values:all.map(durationMin),unit:" min",digits:0},
+    {label:"Calories",values:all.map(activityCaloriesKcal),unit:" kcal",digits:0},
     {label:"Avg HR",values:all.map(a=>n(a.avg_hr)),unit:" bpm",digits:0}
   ];
   el(detailId).innerHTML='<h3>'+escapeHtml(a.name||"Workout")+
@@ -3846,6 +3963,7 @@ async function decodeFitWorkout(file){
   if(!decoder.checkIntegrity())throw new Error("FIT file failed its integrity/CRC check.");
   const {messages,errors}=decoder.read({convertDateTimesToDates:true,applyScaleAndOffset:true,
     convertTypesToStrings:true,expandSubFields:true,expandComponents:true,mergeHeartRates:true});
+  const energy=window.WorkoutBuddyCalories.fitCalories(messages);
   const records=messages?.recordMesgs||messages?.record||[];
   const sessions=messages?.sessionMesgs||messages?.session||[];
   const session=Array.isArray(sessions)?sessions[0]:sessions;
@@ -3872,14 +3990,14 @@ async function decodeFitWorkout(file){
     if(new Date(points[i].time)<new Date(points[i-1].time))throw new Error("FIT timestamps are not ordered.");
   }
   if(errors&&errors.length)console.warn("FIT decoder reported non-fatal data warnings",errors);
-  return {sport,idText:fitTimestamp(session?.startTime)||points[0].time,points};
+  return {sport,idText:fitTimestamp(session?.startTime)||points[0].time,points,calories:energy};
 }
 async function parseWorkoutFile(file) {
   const isFit=/\.fit$/i.test(file.name);
-  let sport,idText,points;
+  let sport,idText,points,calories={value:null,source:null};
   if(isFit){
     const parsed=await decodeFitWorkout(file);
-    sport=parsed.sport;idText=parsed.idText;points=parsed.points;
+    sport=parsed.sport;idText=parsed.idText;points=parsed.points;calories=parsed.calories;
   }else if(/\.gpx$/i.test(file.name)){
     const xml=new DOMParser().parseFromString(await file.text(),"application/xml");
     if(xml.querySelector("parsererror"))throw new Error("Invalid GPX XML.");
@@ -3901,6 +4019,7 @@ async function parseWorkoutFile(file) {
     if(xml.querySelector("parsererror"))throw new Error("Invalid TCX XML.");
     const activity=Array.from(xml.getElementsByTagName("*")).find(x=>x.localName==="Activity");
     if(!activity)throw new Error("No Activity element found.");
+    calories=window.WorkoutBuddyCalories.tcxCalories(xml);
     sport=activity.getAttribute("Sport")||"Workout";
     idText=textByLocal(activity,"Id");
     const tpNodes=Array.from(xml.getElementsByTagName("*")).filter(x=>x.localName==="Trackpoint");
@@ -3986,6 +4105,7 @@ async function parseWorkoutFile(file) {
       hr_efficiency_drift_pct:n(advanced.hr_efficiency_drift_pct)??drift,gap_hr_efficiency_drift_pct:n(advanced.gap_hr_efficiency_drift_pct),
       km_gap_hr_efficiency_drift_pct:n(advanced.km_gap_hr_efficiency_drift_pct),elapsed_time_s:duration,file_sha256:fileHash,dedupe_key:dedupe,
       metrics_json:{parser:isFit?"workoutbuddy-web-fit-v1":/\.gpx$/i.test(file.name)?"workoutbuddy-web-gpx-v1":"workoutbuddy-web-tcx-v4",trackpoints:points.length,stored_trackpoints:streamPoints.length,
+        calories_kcal:calories.value,calories_source:calories.source||"not_in_file",calories_checked_version:1,
         ...advanced,
         max_speed_kmh:streamDerived.max_speed_kmh,max_power_w:streamDerived.max_power_w,max_cadence:streamDerived.max_cadence,
         avg_grade_pct:streamDerived.avg_grade_pct,min_grade_pct:streamDerived.min_grade_pct,max_grade_pct:streamDerived.max_grade_pct,
@@ -4046,6 +4166,16 @@ async function importTcx(file) {
     if(parsed.activity.apple_vo2max==null&&existing.apple_vo2max!=null)parsed.activity.apple_vo2max=existing.apple_vo2max;
     if(parsed.activity.body_weight_kg==null&&existing.body_weight_kg!=null)parsed.activity.body_weight_kg=existing.body_weight_kg;
     parsed.activity.metrics_json={...safeJson(existing.metrics_json,{}),...safeJson(parsed.activity.metrics_json,{})};
+    // A replacement format may omit calories (e.g. GPX) even when the prior
+    // recording contained a device-reported energy value. Keep that value.
+    if(parsed.activity.metrics_json.calories_kcal==null){
+      const recorded=activityCaloriesKcal(existing);
+      if(recorded!==null){
+        parsed.activity.metrics_json.calories_kcal=recorded;
+        parsed.activity.metrics_json.calories_source=
+          safeJson(existing.metrics_json,{}).calories_source||"preserved_previous_import";
+      }
+    }
 
     const upd=await client.from("activities").update(parsed.activity).eq("id",existing.id).eq("user_id",userId()).select("id").single();
     if(upd.error)throw upd.error;
