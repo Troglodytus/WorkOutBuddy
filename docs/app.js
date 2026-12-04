@@ -615,11 +615,13 @@ async function backfillCaloriesInBackground(manual=false){
       checked++;
       if(checked%6===0){
         renderQuickStats();
+        renderRecent();
         renderHistory();
       }
     }
     if(thisRun!==caloriesBackfillGeneration||generation!==accountGeneration||owner!==userId())return;
     renderQuickStats();
+    renderRecent();
     renderHistory();
     if(selectedActivityId)void showWorkout(selectedActivityId,"history");
     if(activities[0])void showWorkout(activities[0].id,"home");
@@ -1438,7 +1440,9 @@ function workoutRow(a, clickable=true) {
   const sport = normalizeSport(a.sport_category || a.sport_type);
   const km = distanceKm(a);
   const mins = durationMin(a);
-  const meta = km > .05 ? km.toFixed(1)+" km · "+Math.round(mins)+" min" : Math.round(mins)+" min";
+  const calories=activityCaloriesKcal(a);
+  const meta=(km > .05 ? km.toFixed(1)+" km · "+Math.round(mins)+" min" : Math.round(mins)+" min")+
+    (calories!==null?" · "+Math.round(calories)+" kcal":"");
   return '<div class="workout-row '+(clickable?"clickable":"")+'" '+(clickable?'data-activity-id="'+escapeHtml(a.id)+'"':"")+'>'+
     '<div class="workout-date">'+escapeHtml(localDate(a.start_time))+'</div>'+
     '<div><span class="sport-pill">'+escapeHtml(sport)+'</span></div>'+
