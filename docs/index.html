@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0f172a">
   <title>WorkOutBuddy</title>
-  <link rel="stylesheet" href="./styles.css?v=1.2.0">
+  <link rel="stylesheet" href="./styles.css?v=1.3.0">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 </head>
 <body>
@@ -174,10 +174,12 @@
           <div><div class="eyebrow">ACTIVITIES</div><h2>Workout table</h2></div>
           <div class="inline-actions">
             <span class="muted small-note">Apple VO₂max and weight are editable directly in the table.</span>
+            <button id="recoverCaloriesButton" class="secondary small" type="button">Recover saved calories</button>
             <button id="refreshWeatherButton" class="secondary small">Fetch missing weather</button>
           </div>
         </div>
         <div id="weatherRefreshStatus" class="status"></div>
+        <div id="calorieRecoveryStatus" class="muted small-note" role="status" aria-live="polite"></div>
         <div class="comparison-toolbar">
           <span id="workoutComparisonStatus" class="muted small-note">Select one or more workouts using the checkboxes; the first selected is the primary workout.</span>
           <button id="clearWorkoutComparison" class="secondary small" type="button">Clear comparison</button>
@@ -488,6 +490,7 @@
   <script src="./hr_zone_estimator.js?v=1.0.9"></script>
   <script src="./stats_trend.js?v=1.1.0"></script>
   <script src="./workout_profile_fallback.js?v=1.2.0"></script>
-  <script src="./app.js?v=1.2.0"></script>
+  <script src="./workout_calories.js?v=1.3.0"></script>
+  <script src="./app.js?v=1.3.0"></script>
 </body>
 </html>
