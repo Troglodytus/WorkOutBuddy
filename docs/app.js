@@ -156,6 +156,7 @@ function bindUi() {
   ["historyXMetric","historyYMetric","historyPlotType","historyColorBy","historyTrendType"].forEach(id => el(id).addEventListener("change", renderHistory));
   el("fullStatisticsToggle").addEventListener("change", renderHistory);
   el("refreshWeatherButton").addEventListener("click",()=>refreshAllWeather(false));
+  el("recoverCaloriesButton").addEventListener("click",()=>void backfillCaloriesInBackground(true));
   el("clearWorkoutComparison").addEventListener("click",()=>{
     selectedActivityIds=[];selectedActivityId=null;workoutComparisonRequest++;
     renderWorkoutTable(filteredActivities());
@@ -344,6 +345,9 @@ async function submitChangePassword(event){
 
 function clearAccountCaches(){
   passwordChangeVerified=null;lastLoginIdentifier="";
+  ++caloriesBackfillGeneration;
+  caloriesBackfillRunning=false;
+  if(el("calorieRecoveryStatus"))el("calorieRecoveryStatus").textContent="";
   if(el("changePasswordDialog")?.open)el("changePasswordDialog").close();
   activities=[];profile=null;currentPlan=[];aiHistory=[];
   selectedActivityId=null;selectedActivityIds=[];workoutComparisonRequest++;
@@ -401,8 +405,11 @@ async function enterApp(generation,owner){
   void refreshHrZoneEstimation();
   scheduleWorkoutPlotResize();
   setSync("Synced");
-  inheritedVitalsPending.then(()=>{
-    if(generation===accountGeneration&&owner===userId())void enrichMetricsInBackground();
+  inheritedVitalsPending.then(async()=>{
+    if(generation!==accountGeneration||owner!==userId())return;
+    try{await enrichMetricsInBackground();}
+    catch(error){console.warn("Metrics enrichment failed before calorie recovery",error);}
+    if(generation===accountGeneration&&owner===userId())void backfillCaloriesInBackground();
   });
 }
 
@@ -534,6 +541,99 @@ async function loadActivities(){
   inheritedVitalsPending=inheritLatestWorkoutVitals().catch(err=>{
     console.warn("Could not persist inherited workout measurements",err);
   });
+}
+
+
+function calorieRecoveryStatus(message){
+  const node=el("calorieRecoveryStatus");
+  if(node)node.textContent=message;
+}
+async function extractSavedFileCalories(file,path){
+  const lower=String(path||"").toLowerCase();
+  if(lower.endsWith(".tcx")){
+    const xml=new DOMParser().parseFromString(await file.text(),"application/xml");
+    if(xml.querySelector("parsererror"))throw new Error("Stored TCX XML could not be parsed.");
+    return window.WorkoutBuddyCalories.tcxCalories(xml);
+  }
+  if(lower.endsWith(".fit")){
+    const fitFile=new File([file],"recovery.fit",{type:"application/octet-stream"});
+    const fit=await decodeFitWorkout(fitFile);
+    return fit.calories||{value:null,source:null};
+  }
+  // GPX does not standardize exercise calorie totals.
+  return {value:null,source:null};
+}
+async function backfillCaloriesInBackground(manual=false){
+  const owner=userId(),generation=accountGeneration;
+  if(!client||!owner||caloriesBackfillRunning)return;
+  const thisRun=++caloriesBackfillGeneration;
+  const pending=activities.filter(a=>{
+    const m=safeJson(a.metrics_json,{});
+    return a.raw_file_path&&activityCaloriesKcal(a)===null&&m.calories_checked_version!==1;
+  });
+  const button=el("recoverCaloriesButton");
+  if(!pending.length){
+    const recorded=activities.filter(a=>activityCaloriesKcal(a)!==null).length;
+    calorieRecoveryStatus("Recorded calories available for "+recorded+"/"+activities.length+
+      " workouts. Remaining workouts had no calorie total in their file or no original file was stored.");
+    return;
+  }
+  caloriesBackfillRunning=true;
+  if(button)button.disabled=true;
+  let found=0,checked=0,errors=0;
+  try{
+    for(const activity of pending){
+      if(thisRun!==caloriesBackfillGeneration||generation!==accountGeneration||owner!==userId())return;
+      calorieRecoveryStatus("Recovering calories from saved workout files: "+
+        checked+"/"+pending.length+" checked · "+found+" recovered"+
+        (errors?" · "+errors+" unavailable":""));
+      try{
+        const saved=await client.storage.from("workout-files").download(activity.raw_file_path);
+        if(saved.error)throw saved.error;
+        const result=await extractSavedFileCalories(saved.data,activity.raw_file_path);
+        if(thisRun!==caloriesBackfillGeneration||generation!==accountGeneration||owner!==userId())return;
+        // Re-read the current JSON so this never overwrites newer derived
+        // metrics or manually entered workout data.
+        const current=await client.from("activities").select("metrics_json")
+          .eq("id",activity.id).eq("user_id",owner).single();
+        if(current.error)throw current.error;
+        if(thisRun!==caloriesBackfillGeneration||generation!==accountGeneration||owner!==userId())return;
+        const merged={...safeJson(current.data.metrics_json,{}),
+          calories_kcal:result.value,
+          calories_source:result.source||"not_in_file",
+          calories_checked_version:1};
+        const updated=await client.from("activities").update({metrics_json:merged})
+          .eq("id",activity.id).eq("user_id",owner).select("metrics_json").single();
+        if(updated.error)throw updated.error;
+        if(thisRun!==caloriesBackfillGeneration||generation!==accountGeneration||owner!==userId())return;
+        activity.metrics_json=updated.data.metrics_json;
+        if(result.value!==null)found++;
+      }catch(error){
+        errors++;
+        console.warn("Could not recover calorie total from saved workout",activity.id,error);
+      }
+      checked++;
+      if(checked%6===0){
+        renderQuickStats();
+        renderHistory();
+      }
+    }
+    if(thisRun!==caloriesBackfillGeneration||generation!==accountGeneration||owner!==userId())return;
+    renderQuickStats();
+    renderHistory();
+    if(selectedActivityId)void showWorkout(selectedActivityId,"history");
+    if(activities[0])void showWorkout(activities[0].id,"home");
+    const count=activities.filter(a=>activityCaloriesKcal(a)!==null).length;
+    calorieRecoveryStatus("Recorded calories: "+count+"/"+activities.length+
+      " workouts · "+checked+" files checked"+
+      (errors?" · "+errors+" could not be read (retry available)":"")+
+      ". Missing values are shown as —.");
+  }finally{
+    if(thisRun===caloriesBackfillGeneration){
+      caloriesBackfillRunning=false;
+      if(button)button.disabled=false;
+    }
+  }
 }
 
 function renderAll() {
