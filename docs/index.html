@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0f172a">
   <title>WorkOutBuddy</title>
-  <link rel="stylesheet" href="./styles.css?v=1.3.0">
+  <link rel="stylesheet" href="./styles.css?v=1.4.0">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 </head>
 <body>
@@ -438,6 +438,11 @@
         </div>
       </details>
       <div class="account-security-panel">
+        <h3>Connected services</h3>
+        <p class="muted small-note">Automatically import workouts from Apple Health, Intervals.icu or a personally operated Garmin relay.</p>
+        <button id="openWorkoutSyncButton" class="secondary" type="button">Manage workout synchronization</button>
+      </div>
+      <div class="account-security-panel">
         <h3>Account security</h3>
         <p class="muted small-note">Change your WorkoutBuddy password after confirming your username/email and current password.</p>
         <button id="openChangePasswordButton" type="button" class="secondary">Change password</button>
@@ -448,6 +453,49 @@
         <button type="submit" class="primary">Save settings</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="workoutSyncDialog">
+    <div class="dialog-card sync-dialog-card">
+      <div class="panel-head"><div><div class="eyebrow">ACCOUNT CONNECTIONS</div><h2>Workout synchronization</h2></div>
+        <button id="closeWorkoutSyncButton" class="icon-button" type="button" aria-label="Close">×</button></div>
+      <p class="muted small-note">Automatic imports are private to your account. Existing workouts and manually entered values are never overwritten by synchronization.</p>
+      <div id="workoutSyncNotice" class="status" role="status" aria-live="polite"></div>
+      <section class="sync-service">
+        <div class="sync-service-title"><h3>Apple Health / WorkOutDoors</h3><span id="syncAppleState" class="sync-state">Not connected</span></div>
+        <p class="muted small-note">Use Health Auto Export on your iPhone: REST API → Workouts → JSON v2. Enable route data and detailed workout metrics, with Localize Units off. Delivery depends on iOS and the export app.</p>
+        <div id="syncAppleDetails" class="small-note muted"></div>
+        <div class="sync-actions"><button type="button" class="secondary" id="syncAppleToken">Generate upload token</button><button type="button" class="secondary" id="syncAppleDisconnect" disabled>Disconnect</button><a href="https://help.healthyapps.dev/en/health-auto-export/automations/rest-api/" target="_blank" rel="noopener noreferrer">Setup guide</a></div>
+      </section>
+      <section class="sync-service">
+        <div class="sync-service-title"><h3>Intervals.icu</h3><span id="syncIntervalsState" class="sync-state">Not connected</span></div>
+        <p class="muted small-note">Apple Health → Intervals Companion / HealthFit → Intervals.icu. Server synchronization uses available FIT exports; restricted Strava/Garmin-origin data is skipped.</p>
+        <div id="syncIntervalsPersonal" class="hidden">
+          <div class="form-grid">
+            <label>Personal API key<input id="syncIntervalsKey" type="password" maxlength="512" autocomplete="off" placeholder="Enter your own API key"></label>
+            <label>Import history from<input id="syncIntervalsSince" type="date"></label>
+          </div>
+          <div class="sync-actions"><button type="button" class="primary" id="syncIntervalsConnect">Connect / update</button><button type="button" class="secondary" id="syncIntervalsNow" disabled>Sync now</button><button type="button" class="secondary" id="syncIntervalsDisconnect" disabled>Disconnect</button></div>
+          <p class="muted small-note">Your personal key is saved encrypted on the server. Automatic polling every 30 minutes once connected. <a href="https://intervals.icu/settings" target="_blank" rel="noopener noreferrer">Get your API key</a>.</p>
+        </div>
+        <p id="syncIntervalsUnavailable" class="muted small-note hidden">This shared application requires an approved OAuth integration for other users. Personal API keys are not collected from other accounts.</p>
+        <div id="syncIntervalsDetails" class="small-note muted"></div>
+      </section>
+      <section class="sync-service">
+        <div class="sync-service-title"><h3>Garmin Connect</h3><span id="syncGarminState" class="sync-state">Not connected</span></div>
+        <p class="muted small-note">Personal API: run the optional relay on a computer you operate. Enter your Garmin key locally, never here. The relay sends only your FIT workouts to your account. Direct multi-user Garmin authorization requires Garmin approval.</p>
+        <div id="syncGarminDetails" class="small-note muted"></div>
+        <div class="sync-actions"><button type="button" class="secondary" id="syncGarminToken">Generate upload token</button><button type="button" class="secondary" id="syncGarminDisconnect" disabled>Disconnect</button><a href="./garmin_sync.py" download>Download Python relay</a><a href="./sync_setup.html" target="_blank" rel="noopener noreferrer">Instructions</a></div>
+      </section>
+      <section id="syncTokenPanel" class="sync-token-panel hidden" aria-live="polite">
+        <h3 id="syncTokenTitle">Upload credentials</h3>
+        <p class="muted small-note">Copy the token now. It cannot be retrieved later. Rotating a token revokes the old one; do not share it with anyone else.</p>
+        <label>REST API URL<input id="syncTokenEndpoint" type="text" readonly></label>
+        <label>Header: X-WorkoutBuddy-Token<input id="syncTokenValue" type="text" readonly autocomplete="off"></label>
+        <div class="sync-actions"><button id="syncCopyEndpoint" type="button" class="secondary">Copy URL</button><button id="syncCopyToken" type="button" class="secondary">Copy token</button><button id="syncHideToken" type="button" class="secondary">Hide token</button></div>
+      </section>
+      <div class="dialog-actions"><button id="syncReloadStatus" class="secondary" type="button">Refresh status</button><button id="syncDoneButton" class="primary" type="button">Done</button></div>
+    </div>
   </dialog>
 
   <dialog id="changePasswordDialog">
@@ -491,6 +539,6 @@
   <script src="./stats_trend.js?v=1.1.0"></script>
   <script src="./workout_profile_fallback.js?v=1.2.0"></script>
   <script src="./workout_calories.js?v=1.3.0"></script>
-  <script src="./app.js?v=1.3.0"></script>
+  <script src="./app.js?v=1.4.0"></script>
 </body>
 </html>
