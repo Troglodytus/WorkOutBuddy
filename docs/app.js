@@ -4236,6 +4236,7 @@ function resetWorkoutSyncDialog(close=false){
     el("sync"+provider+"Disconnect").disabled=true;
   }
   el("syncIntervalsNow").disabled=true;
+  ["syncAppleToken","syncGarminToken","syncIntervalsConnect","syncReloadStatus","syncCopyEndpoint","syncCopyToken"].forEach(id=>el(id).disabled=false);
   if(close&&dialog.open)dialog.close();
 }
 function bindWorkoutSyncUi(){
