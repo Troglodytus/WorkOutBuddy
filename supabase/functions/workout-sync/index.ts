@@ -128,7 +128,7 @@ async function ingest(owner:string,provider:string,external:string,model:any,byt
 async function setStatus(owner:string,provider:string,result:any,error:string|null){
   await admin.from(table).update({last_sync_at:new Date().toISOString(),last_result:result,last_error:error}).eq("user_id",owner).eq("provider",provider);
 }
-function tally(items:any[]){return {imported:items.filter(x=>x.status==="imported").length,duplicates:items.filter(x=>x.status==="duplicate").length,failed:items.filter(x=>x.status==="failed").length};}
+function tally(items:any[]){return {imported:items.filter(x=>x.status==="imported").length,duplicates:items.filter(x=>x.status==="duplicate").length,enriched:items.filter(x=>x.enriched===true).length,failed:items.filter(x=>x.status==="failed").length};}
 async function upload(req:Request,token:string){
   if(!/^wb_[a-f0-9]{64}$/.test(token))throw new HttpError("Invalid upload token.",401);
   const tokenHash=await digest(token);
@@ -148,7 +148,7 @@ async function upload(req:Request,token:string){
         if(duplicate){results.push({id,status:"duplicate"});continue;}
         const model=appleModel(workout);
         const res=await ingest(owner,provider,id,model,null,"json",zones,tokenHash);
-        results.push({id,status:res.status});
+        results.push({id,status:res.status,enriched:res.enriched===true,added_fields:res.added_fields||[]});
       }catch{results.push({id:typeof workout?.id==="string"?workout.id.slice(0,200):null,status:"failed",error:"Workout could not be imported."});}
     }
   }else{
@@ -159,7 +159,7 @@ async function upload(req:Request,token:string){
     else{
       const model=decodeFit(bytes,(req.headers.get("x-workoutbuddy-name")||"Garmin workout").slice(0,200));
       const res=await ingest(owner,provider,id,model,bytes,"fit",zones,tokenHash);
-      results.push({id,status:res.status});
+      results.push({id,status:res.status,enriched:res.enriched===true,added_fields:res.added_fields||[]});
     }
   }
   const counts=tally(results);
@@ -226,7 +226,7 @@ async function syncIntervals(owner:string){
           const data=await boundedResponse(await icuFetch("/activity/"+encodeURIComponent(id)+"/fit-file",key));
           const model=decodeFit(data,String(a.name||a.type||"Intervals workout"));
           const out=await ingest(owner,"intervals",id,model,data,"fit",zones);
-          results.push({id,status:out.status});
+          results.push({id,status:out.status,enriched:out.enriched===true,added_fields:out.added_fields||[]});
         }catch(e){
           results.push({id,status:"failed"});
           if(e instanceof HttpError&&e.status===429)throw e;
