@@ -75,7 +75,7 @@ function fitModel(messages,name){
   }
   points.sort((a,b)=>a.elapsed_s-b.elapsed_s);
   const total=(rows,key)=>rows.length&&rows.every(r=>bounded(r[key],0,2000000)!==null)?sumValid(rows.map(r=>num(r[key]))):null;
-  const duration=total(sessions,"totalTimerTime")??points.at(-1)?.elapsed_s??null;
+  const duration=total(sessions,"totalTimerTime")??total(sessions,"totalElapsedTime")??points.at(-1)?.elapsed_s??null;
   const elapsed=total(sessions,"totalElapsedTime")??points.at(-1)?.elapsed_s??duration;
   const distance=total(sessions,"totalDistance")??max(points.map(p=>p.distance_m));
   const calories=total(sessions,"totalCalories")??total(laps,"totalCalories");
