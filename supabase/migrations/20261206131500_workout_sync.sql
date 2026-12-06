@@ -67,6 +67,18 @@ end $$;
 revoke all on function public.workout_sync_interval_credential(uuid,text,text,date) from public,anon,authenticated;
 grant execute on function public.workout_sync_interval_credential(uuid,text,text,date) to service_role;
 
+-- Remove vaulted credentials when an account or connection is deleted.
+create or replace function public.workout_sync_delete_credential()
+returns trigger language plpgsql security definer set search_path='' as $
+begin
+  if old.secret_id is not null then delete from vault.secrets where id=old.secret_id; end if;
+  return old;
+end $;
+revoke all on function public.workout_sync_delete_credential() from public,anon,authenticated;
+drop trigger if exists workout_sync_delete_credential on public.workout_sync_connections;
+create trigger workout_sync_delete_credential after delete on public.workout_sync_connections
+for each row execute function public.workout_sync_delete_credential();
+
 -- Atomic import with a per-user transaction lock; manual entries are never overwritten.
 create or replace function public.workout_sync_import(p_user uuid,p_provider text,p_external text,p_activity jsonb,p_stream jsonb)
 returns jsonb language plpgsql security invoker set search_path = '' as $$
@@ -75,7 +87,7 @@ begin
   if p_provider not in ('apple','garmin','intervals') or length(coalesce(p_external,'')) not between 1 and 200 then
     raise exception 'Invalid source';
   end if;
-  if jsonb_typeof(p_stream->'points') <> 'array' or jsonb_array_length(p_stream->'points')>8000 then raise exception 'Invalid stream'; end if;
+  if jsonb_typeof(p_stream->'points') is distinct from 'array' or jsonb_array_length(p_stream->'points')>8000 then raise exception 'Invalid stream'; end if;
   perform pg_advisory_xact_lock(hashtextextended(p_user::text,82731));
   select activity_id into found_id from public.workout_sync_receipts where user_id=p_user and provider=p_provider and external_id=p_external;
   if found_id is not null then return jsonb_build_object('status','duplicate','activity_id',found_id); end if;
@@ -88,7 +100,10 @@ begin
     select id into found_id from public.activities
     where user_id=p_user and sport_category=a.sport_category
       and start_time between a.start_time-interval '90 seconds' and a.start_time+interval '90 seconds'
-      and duration_s is not null and abs(duration_s-a.duration_s)<=least(120,greatest(30,a.duration_s*.08))
+      and duration_s is not null and least(abs(duration_s-a.duration_s),
+        coalesce(abs(elapsed_time_s-a.elapsed_time_s),1e9),
+        coalesce(abs(duration_s-a.elapsed_time_s),1e9),
+        coalesce(abs(elapsed_time_s-a.duration_s),1e9))<=least(120,greatest(30,a.duration_s*.08))
       and ((coalesce(distance_m,0)<100 and coalesce(a.distance_m,0)<100) or
         (distance_m is not null and a.distance_m is not null and
          abs(distance_m-a.distance_m)<=greatest(120,.035*greatest(distance_m,a.distance_m))))
