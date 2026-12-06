@@ -4296,7 +4296,7 @@ function renderWorkoutSyncStatus(data){
     else if(c)parts.push("Waiting for first synchronization.");
     if(c?.last_result&&Object.keys(c.last_result).length){
       const r=c.last_result;
-      parts.push((r.imported||0)+" imported · "+(r.duplicates||0)+" duplicates · "+(r.failed||0)+" failed");
+      parts.push((r.imported||0)+" imported · "+(r.duplicates||0)+" matched ("+(r.enriched||0)+" enriched) · "+(r.failed||0)+" failed");
       if(r.skipped)parts.push(r.skipped+" restricted or unsupported");
       if(r.more)parts.push("More history will be imported on subsequent runs.");
     }
@@ -4376,7 +4376,7 @@ async function connectPersonalIntervals(){
 async function syncIntervalsNow(){
   await syncDialogAction({action:"sync",provider:"intervals"},"Synchronizing workouts…",async data=>{
     el("workoutSyncNotice").textContent=data?.busy?"An automatic sync is already running.":
-      (data?.imported||0)+" workouts imported · "+(data?.duplicates||0)+" duplicates · "+(data?.failed||0)+" failed"+(data?.more?". More history will follow.":".");
+      (data?.imported||0)+" workouts imported · "+(data?.duplicates||0)+" matched ("+(data?.enriched||0)+" enriched) · "+(data?.failed||0)+" failed"+(data?.more?". More history will follow.":".");
     await checkNewSyncedWorkouts(true);
   });
 }
@@ -4385,16 +4385,17 @@ async function checkNewSyncedWorkouts(force=false){
   const owner=userId(),generation=accountGeneration;
   syncPollBusy=true;
   try{
-    const r=await client.from("activities").select("id,created_at").eq("user_id",owner).order("created_at",{ascending:false}).limit(1).maybeSingle();
+    const r=await client.from("activities").select("id,updated_at").eq("user_id",owner).order("updated_at",{ascending:false}).limit(1).maybeSingle();
     if(r.error||!r.data||owner!==userId()||generation!==accountGeneration)return;
-    if(activities.some(a=>a.id===r.data.id))return;
+    if(!force&&activities.some(a=>a.id===r.data.id&&a.updated_at===r.data.updated_at))return;
+    streamCache.clear();
     await loadActivities();
     if(owner!==userId()||generation!==accountGeneration)return;
     renderAll();void refreshHrZoneEstimation();
     inheritedVitalsPending.then(()=>{
       if(owner===userId()&&generation===accountGeneration)void enrichMetricsInBackground();
     });
-    toast("New synchronized workouts loaded.");
+    toast("New or enriched workouts loaded.");
   }catch(_){/* a transient network failure should not interrupt training views */}
   finally{syncPollBusy=false;}
 }
