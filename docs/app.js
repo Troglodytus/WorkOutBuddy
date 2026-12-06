@@ -10,6 +10,8 @@ let client = null;
 let session = null;
 let activeAccountId = null;
 let accountGeneration = 0;
+let syncDialogGeneration=0,syncPollBusy=false,syncDialogBusy=false;
+let syncConnections=[];
 let caloriesBackfillRunning = false;
 let caloriesBackfillGeneration = 0;
 let passwordChangeVerified = null;
@@ -202,6 +204,9 @@ function bindUi() {
   el("cancelChangePasswordButton").addEventListener("click",closeChangePassword);
   el("changePasswordDialog").addEventListener("close",resetChangePassword);
   el("changePasswordForm").addEventListener("submit",submitChangePassword);
+  bindWorkoutSyncUi();
+  setInterval(()=>void checkNewSyncedWorkouts(),120000);
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)void checkNewSyncedWorkouts();});
 }
 
 function normalizedLoginIdentifier(value){
@@ -344,6 +349,7 @@ async function submitChangePassword(event){
 }
 
 function clearAccountCaches(){
+  resetWorkoutSyncDialog(true);
   passwordChangeVerified=null;lastLoginIdentifier="";
   ++caloriesBackfillGeneration;
   caloriesBackfillRunning=false;
@@ -4212,6 +4218,188 @@ function formatRaceTimeInput(minutes){
   return h>0?h+":"+String(m).padStart(2,"0")+":"+String(sec).padStart(2,"0"):m+":"+String(sec).padStart(2,"0");
 }
 function raceTimeText(minutes){return formatRaceTimeInput(minutes)||"—";}
+
+
+function resetWorkoutSyncDialog(close=false){
+  ++syncDialogGeneration;syncConnections=[];syncDialogBusy=false;
+  const dialog=el("workoutSyncDialog");
+  if(!dialog)return;
+  ["syncTokenValue","syncTokenEndpoint","syncIntervalsKey"].forEach(id=>el(id).value="");
+  el("syncTokenPanel").classList.add("hidden");
+  el("syncIntervalsPersonal").classList.add("hidden");
+  el("syncIntervalsUnavailable").classList.add("hidden");
+  el("workoutSyncNotice").textContent="";
+  for(const provider of ["Apple","Intervals","Garmin"]){
+    el("sync"+provider+"State").textContent="Not connected";
+    el("sync"+provider+"State").classList.remove("connected");
+    el("sync"+provider+"Details").textContent="";
+    el("sync"+provider+"Disconnect").disabled=true;
+  }
+  el("syncIntervalsNow").disabled=true;
+  ["syncAppleToken","syncGarminToken","syncIntervalsConnect","syncReloadStatus","syncCopyEndpoint","syncCopyToken"].forEach(id=>el(id).disabled=false);
+  if(close&&dialog.open)dialog.close();
+}
+function bindWorkoutSyncUi(){
+  const dialog=el("workoutSyncDialog");
+  el("openWorkoutSyncButton").addEventListener("click",openWorkoutSync);
+  el("closeWorkoutSyncButton").addEventListener("click",()=>dialog.close());
+  el("syncDoneButton").addEventListener("click",()=>dialog.close());
+  dialog.addEventListener("close",()=>resetWorkoutSyncDialog());
+  el("syncReloadStatus").addEventListener("click",()=>void loadWorkoutSyncStatus());
+  el("syncRefreshWorkouts").addEventListener("click",()=>void checkNewSyncedWorkouts(true));
+  el("syncAppleToken").addEventListener("click",()=>void createWorkoutUploadToken("apple"));
+  el("syncGarminToken").addEventListener("click",()=>void createWorkoutUploadToken("garmin"));
+  for(const name of ["Apple","Garmin","Intervals"]){
+    el("sync"+name+"Disconnect").addEventListener("click",()=>void disconnectWorkoutSync(name.toLowerCase()));
+  }
+  el("syncIntervalsConnect").addEventListener("click",()=>void connectPersonalIntervals());
+  el("syncIntervalsNow").addEventListener("click",()=>void syncIntervalsNow());
+  el("syncCopyEndpoint").addEventListener("click",()=>void copySyncField("syncTokenEndpoint"));
+  el("syncCopyToken").addEventListener("click",()=>void copySyncField("syncTokenValue"));
+  el("syncHideToken").addEventListener("click",hideSyncToken);
+}
+function openWorkoutSync(){
+  if(!userId())return;
+  resetWorkoutSyncDialog();
+  el("syncIntervalsSince").value=new Date(Date.now()-60*86400000).toISOString().slice(0,10);
+  el("workoutSyncDialog").showModal();
+  void loadWorkoutSyncStatus();
+}
+function syncDialogCurrent(ticket,owner){return ticket===syncDialogGeneration&&owner===userId()&&el("workoutSyncDialog").open;}
+async function callWorkoutSync(body){
+  const res=await client.functions.invoke("workout-sync",{body});
+  if(res.error){
+    let message="Synchronization service unavailable. Please try again.";
+    try{
+      const data=await res.error.context?.json();
+      if(typeof data?.error==="string")message=data.error;
+    }catch(_){}
+    throw Error(message);
+  }
+  return res.data;
+}
+function renderWorkoutSyncStatus(data){
+  syncConnections=Array.isArray(data?.connections)?data.connections:[];
+  el("syncIntervalsPersonal").classList.toggle("hidden",!data?.personalIntervalsAllowed);
+  el("syncIntervalsUnavailable").classList.toggle("hidden",!!data?.personalIntervalsAllowed);
+  for(const [provider,title] of [["apple","Apple"],["intervals","Intervals"],["garmin","Garmin"]]){
+    const c=syncConnections.find(x=>x.provider===provider&&x.enabled);
+    const status=el("sync"+title+"State"),detail=el("sync"+title+"Details");
+    status.textContent=c?(provider==="intervals"?"Connected · automatic":"Upload token active"):"Not connected";
+    status.classList.toggle("connected",!!c);
+    el("sync"+title+"Disconnect").disabled=!c;
+    if(provider==="intervals"){
+      el("syncIntervalsNow").disabled=!c;
+      if(c?.since_date)el("syncIntervalsSince").value=c.since_date;
+    }else el("sync"+title+"Token").textContent=c?"Rotate upload token":"Generate upload token";
+    const parts=[];
+    if(c?.last_sync_at)parts.push("Last attempt: "+new Date(c.last_sync_at).toLocaleString());
+    else if(c)parts.push("Waiting for first synchronization.");
+    if(c?.last_result&&Object.keys(c.last_result).length){
+      const r=c.last_result;
+      parts.push((r.imported||0)+" imported · "+(r.duplicates||0)+" matched ("+(r.enriched||0)+" enriched) · "+(r.failed||0)+" failed");
+      if(r.skipped)parts.push(r.skipped+" restricted or unsupported");
+      if(r.more)parts.push("More history will be imported on subsequent runs.");
+    }
+    if(c?.last_error)parts.push(c.last_error);
+    detail.textContent=parts.join(" · ");
+  }
+}
+async function loadWorkoutSyncStatus(){
+  if(!userId()||!el("workoutSyncDialog").open)return;
+  const ticket=syncDialogGeneration,owner=userId();
+  try{
+    const data=await callWorkoutSync({action:"status"});
+    if(syncDialogCurrent(ticket,owner))renderWorkoutSyncStatus(data);
+  }catch(e){if(syncDialogCurrent(ticket,owner))el("workoutSyncNotice").textContent=e.message;}
+}
+function hideSyncToken(){
+  el("syncTokenValue").value="";
+  el("syncTokenEndpoint").value="";
+  el("syncTokenPanel").classList.add("hidden");
+}
+async function copySyncField(id){
+  const value=el(id).value;
+  if(!value)return;
+  try{await navigator.clipboard.writeText(value);el("workoutSyncNotice").textContent="Copied.";}
+  catch(_){el(id).focus();el(id).select();el("workoutSyncNotice").textContent="Select and copy the value manually.";}
+}
+async function syncDialogAction(action,message,callback){
+  if(syncDialogBusy||!userId())return;
+  const ticket=syncDialogGeneration,owner=userId();
+  syncDialogBusy=true;
+  const controls=qsa("#workoutSyncDialog button").filter(b=>!["syncDoneButton","closeWorkoutSyncButton","syncHideToken"].includes(b.id));
+  const previous=controls.map(b=>b.disabled);
+  controls.forEach(b=>b.disabled=true);
+  el("workoutSyncNotice").textContent=message;
+  try{
+    const data=await callWorkoutSync(action);
+    if(!syncDialogCurrent(ticket,owner))return;
+    if(callback)await callback(data);
+    if(syncDialogCurrent(ticket,owner))await loadWorkoutSyncStatus();
+  }catch(e){
+    if(syncDialogCurrent(ticket,owner))el("workoutSyncNotice").textContent=e.message;
+  }finally{
+    if(syncDialogCurrent(ticket,owner)){
+      syncDialogBusy=false;
+      controls.forEach((b,i)=>b.disabled=previous[i]);
+      // Re-render connected/disconnected button states after status refresh.
+      await loadWorkoutSyncStatus();
+    }
+  }
+}
+async function createWorkoutUploadToken(provider){
+  if(syncConnections.some(c=>c.provider===provider&&c.enabled)&&!confirm("Rotate this upload token? Existing automations using the old token will stop working."))return;
+  await syncDialogAction({action:"create_upload_token",provider},"Creating private upload token…",data=>{
+    if(!data?.token||!data?.endpoint)throw Error("No upload token was returned.");
+    hideSyncToken();
+    el("syncTokenTitle").textContent=provider==="apple"?"Apple Health upload credentials":"Garmin relay upload credentials";
+    el("syncTokenEndpoint").value=data.endpoint;
+    el("syncTokenValue").value=data.token;
+    el("syncTokenPanel").classList.remove("hidden");
+    el("workoutSyncNotice").textContent="Token created. Copy it before closing this dialog.";
+  });
+}
+async function disconnectWorkoutSync(provider){
+  if(!confirm("Disconnect this service? Existing workouts will be preserved."))return;
+  await syncDialogAction({action:"disconnect",provider},"Disconnecting…",()=>{
+    hideSyncToken();el("workoutSyncNotice").textContent="Disconnected. Existing workouts remain unchanged.";
+  });
+}
+async function connectPersonalIntervals(){
+  const key=el("syncIntervalsKey").value.trim(),sinceDate=el("syncIntervalsSince").value;
+  if(!key){el("workoutSyncNotice").textContent="Enter your personal Intervals.icu API key.";return;}
+  el("syncIntervalsKey").value="";
+  await syncDialogAction({action:"connect",provider:"intervals",apiKey:key,sinceDate},"Checking your Intervals.icu account…",()=>{
+    el("workoutSyncNotice").textContent="Connected. Choose Sync now for an immediate import; scheduled runs follow automatically.";
+  });
+}
+async function syncIntervalsNow(){
+  await syncDialogAction({action:"sync",provider:"intervals"},"Synchronizing workouts…",async data=>{
+    el("workoutSyncNotice").textContent=data?.busy?"An automatic sync is already running.":
+      (data?.imported||0)+" workouts imported · "+(data?.duplicates||0)+" matched ("+(data?.enriched||0)+" enriched) · "+(data?.failed||0)+" failed"+(data?.more?". More history will follow.":".");
+    await checkNewSyncedWorkouts(true);
+  });
+}
+async function checkNewSyncedWorkouts(force=false){
+  if(!client||!userId()||syncPollBusy||(!force&&document.hidden))return;
+  const owner=userId(),generation=accountGeneration;
+  syncPollBusy=true;
+  try{
+    const r=await client.from("activities").select("id,updated_at").eq("user_id",owner).order("updated_at",{ascending:false}).limit(1).maybeSingle();
+    if(r.error||!r.data||owner!==userId()||generation!==accountGeneration)return;
+    if(!force&&activities.some(a=>a.id===r.data.id&&a.updated_at===r.data.updated_at))return;
+    streamCache.clear();
+    await loadActivities();
+    if(owner!==userId()||generation!==accountGeneration)return;
+    renderAll();void refreshHrZoneEstimation();
+    inheritedVitalsPending.then(()=>{
+      if(owner===userId()&&generation===accountGeneration)void enrichMetricsInBackground();
+    });
+    toast("New or enriched workouts loaded.");
+  }catch(_){/* a transient network failure should not interrupt training views */}
+  finally{syncPollBusy=false;}
+}
 
 function openSettings(){
   const p=profile||defaultProfile(),g=p.goals||{},t=p.training_preferences||{},z=p.hr_zones||{};

@@ -194,3 +194,19 @@ html,body{width:100%;max-width:100%;overflow-x:hidden}
 .password-fields label{display:grid;gap:6px;min-width:0}
 .password-fields input{width:100%;box-sizing:border-box}
 .password-dialog .dialog-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+
+/* Account-specific automatic workout connections. */
+.sync-dialog-card{width:min(720px,calc(100vw - 32px));box-sizing:border-box}
+.sync-service{padding:15px 0;border-top:1px solid var(--line);display:grid;gap:8px}
+.sync-service-title{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.sync-service h3,.sync-token-panel h3{margin:0;font-size:1.04rem}
+.sync-service p,.sync-token-panel p{margin:0}
+.sync-state{font-size:.76rem;color:var(--muted);font-weight:600}
+.sync-state.connected{color:#16803c}
+.sync-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sync-actions a{font-size:.82rem}
+.sync-service .form-grid{grid-template-columns:repeat(2,minmax(0,1fr));margin:6px 0 10px}
+.sync-token-panel{padding:13px;border:1px solid var(--line);border-radius:11px;display:grid;gap:10px;background:var(--surface,#fff)}
+.sync-token-panel label{display:grid;gap:4px;min-width:0}
+.sync-token-panel input{width:100%;min-width:0;box-sizing:border-box;font-family:monospace;font-size:.81rem}
+@media(max-width:600px){.sync-service .form-grid{grid-template-columns:1fr}.sync-actions{gap:7px}.sync-dialog-card{width:calc(100vw - 24px)}}
