@@ -209,10 +209,17 @@ async function syncIntervals(owner:string){
     for(let end=today;end>=first&&Date.now()<deadline;){
       const start=Math.max(first,end-29*86400000);
       const list=await listIntervals(key,dateStr(new Date(start)),dateStr(new Date(end)));
-      for(const a of list){
-        if(!allowedIntervalsActivity(a)){skipped++;continue;}
+      const eligible=list.filter(allowedIntervalsActivity);
+      skipped+=list.length-eligible.length;
+      const received=new Set<string>();
+      for(let offset=0;offset<eligible.length;offset+=60){
+        const ids=eligible.slice(offset,offset+60).map(a=>a.id);
+        const rows=requireOk(await admin.from("workout_sync_receipts").select("external_id").eq("user_id",owner).eq("provider","intervals").in("external_id",ids),"Could not check previous imports.");
+        for(const row of rows)received.add(row.external_id);
+      }
+      for(const a of eligible){
         const id=String(a.id);if(seen.has(id))continue;seen.add(id);
-        if(await receipt(owner,"intervals",id))continue;
+        if(received.has(id))continue;
         if(attempts>=8||Date.now()>deadline){more=true;break;}
         attempts++;
         try{
