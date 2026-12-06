@@ -69,11 +69,11 @@ grant execute on function public.workout_sync_interval_credential(uuid,text,text
 
 -- Remove vaulted credentials when an account or connection is deleted.
 create or replace function public.workout_sync_delete_credential()
-returns trigger language plpgsql security definer set search_path='' as $
+returns trigger language plpgsql security definer set search_path='' as $$
 begin
   if old.secret_id is not null then delete from vault.secrets where id=old.secret_id; end if;
   return old;
-end $;
+end $$;
 revoke all on function public.workout_sync_delete_credential() from public,anon,authenticated;
 drop trigger if exists workout_sync_delete_credential on public.workout_sync_connections;
 create trigger workout_sync_delete_credential after delete on public.workout_sync_connections
