@@ -390,6 +390,11 @@
   <dialog id="settingsDialog">
     <form id="settingsForm" class="dialog-card wide">
       <div class="panel-head"><div><div class="eyebrow">SETTINGS</div><h2>Profile & goals</h2></div><button type="button" id="settingsCloseButton" class="icon-button">×</button></div>
+      <div class="account-security-panel sync-settings-entry">
+        <h3>Connected services</h3>
+        <p class="muted small-note">Apple Health / WorkOutDoors, Intervals.icu and Garmin Connect. Manage connection credentials, history and synchronization status here.</p>
+        <button id="openWorkoutSyncButton" class="primary" type="button">Manage workout synchronization</button>
+      </div>
       <div class="form-grid">
         <label>Display name<input id="profileName" type="text"></label>
         <label>Birth date<input id="profileBirthdate" type="date"></label>
@@ -438,11 +443,6 @@
         </div>
       </details>
       <div class="account-security-panel">
-        <h3>Connected services</h3>
-        <p class="muted small-note">Automatically import workouts from Apple Health, Intervals.icu or a personally operated Garmin relay.</p>
-        <button id="openWorkoutSyncButton" class="secondary" type="button">Manage workout synchronization</button>
-      </div>
-      <div class="account-security-panel">
         <h3>Account security</h3>
         <p class="muted small-note">Change your WorkoutBuddy password after confirming your username/email and current password.</p>
         <button id="openChangePasswordButton" type="button" class="secondary">Change password</button>
@@ -487,6 +487,10 @@
         <div id="syncGarminDetails" class="small-note muted"></div>
         <div class="sync-actions"><button type="button" class="secondary" id="syncGarminToken">Generate upload token</button><button type="button" class="secondary" id="syncGarminDisconnect" disabled>Disconnect</button><a href="./garmin_sync.py" download>Download Python relay</a><a href="./sync_setup.html" target="_blank" rel="noopener noreferrer">Instructions</a></div>
       </section>
+      <section class="sync-service">
+        <div class="sync-service-title"><h3>Strava</h3><span class="sync-state">Not available</span></div>
+        <p class="muted small-note">Direct synchronization is not enabled. API access requires eligible developer access; manual FIT/TCX uploads remain available.</p>
+      </section>
       <section id="syncTokenPanel" class="sync-token-panel hidden" aria-live="polite">
         <h3 id="syncTokenTitle">Upload credentials</h3>
         <p class="muted small-note">Copy the token now. It cannot be retrieved later. Rotating a token revokes the old one; do not share it with anyone else.</p>
@@ -494,7 +498,7 @@
         <label>Header: X-WorkoutBuddy-Token<input id="syncTokenValue" type="text" readonly autocomplete="off"></label>
         <div class="sync-actions"><button id="syncCopyEndpoint" type="button" class="secondary">Copy URL</button><button id="syncCopyToken" type="button" class="secondary">Copy token</button><button id="syncHideToken" type="button" class="secondary">Hide token</button></div>
       </section>
-      <div class="dialog-actions"><button id="syncReloadStatus" class="secondary" type="button">Refresh status</button><button id="syncDoneButton" class="primary" type="button">Done</button></div>
+      <div class="dialog-actions"><button id="syncReloadStatus" class="secondary" type="button">Refresh status</button><button id="syncRefreshWorkouts" class="secondary" type="button">Refresh imported workouts</button><button id="syncDoneButton" class="primary" type="button">Done</button></div>
     </div>
   </dialog>
 
@@ -539,6 +543,6 @@
   <script src="./stats_trend.js?v=1.1.0"></script>
   <script src="./workout_profile_fallback.js?v=1.2.0"></script>
   <script src="./workout_calories.js?v=1.3.0"></script>
-  <script src="./app.js?v=1.4.1"></script>
+  <script src="./app.js?v=1.4.2"></script>
 </body>
 </html>
