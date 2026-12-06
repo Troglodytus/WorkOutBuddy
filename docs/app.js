@@ -4246,6 +4246,7 @@ function bindWorkoutSyncUi(){
   el("syncDoneButton").addEventListener("click",()=>dialog.close());
   dialog.addEventListener("close",()=>resetWorkoutSyncDialog());
   el("syncReloadStatus").addEventListener("click",()=>void loadWorkoutSyncStatus());
+  el("syncRefreshWorkouts").addEventListener("click",()=>void checkNewSyncedWorkouts(true));
   el("syncAppleToken").addEventListener("click",()=>void createWorkoutUploadToken("apple"));
   el("syncGarminToken").addEventListener("click",()=>void createWorkoutUploadToken("garmin"));
   for(const name of ["Apple","Garmin","Intervals"]){
