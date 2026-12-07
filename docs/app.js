@@ -1585,7 +1585,7 @@ function humanMetricName(key) {
     derived_load:"Training load",calories_kcal:"Calories burned (kcal)",avg_hr:"Average HR",max_hr:"Maximum HR",avg_pace_min_km:"Pace (min/km)",
     avg_gap_pace_min_km:"Gradient-adjusted pace (min/km)",elevation_gain_m:"Elevation gain (m)",elevation_loss_m:"Elevation loss (m)",
     apple_vo2max:"Apple VO₂max",own_vo2max_estimate:"Gradient-normalized VO₂max estimate",estimated_vo2max:"Estimated VO₂max",
-    body_weight_kg:"Body weight (kg)",training_load_score:"Training load score",trimp_score:"TRIMP",
+    body_weight_kg:"Body weight (kg)",context_weight_kg:"Effective historical weight (kg)",avg_power_wkg:"Average power (W/kg)",normalized_power_wkg:"Normalized power (W/kg)",training_load_score:"Training load score",trimp_score:"TRIMP",
     easy_zone_fraction:"Easy-zone fraction",hard_zone_fraction:"Hard-zone fraction",z1_min:"Z1 (min)",z2_min:"Z2 (min)",z3_min:"Z3 (min)",z4_min:"Z4 (min)",z5_min:"Z5 (min)",
     average_power:"Average power (W)",normalized_power:"Normalized power (W)",cadence_spm:"Cadence (spm/rpm)",
     hr_efficiency_drift_pct:"HR efficiency drift (%)",gap_hr_efficiency_drift_pct:"GAP HR drift (%)",km_gap_hr_efficiency_drift_pct:"km GAP HR drift (%)"
@@ -1602,6 +1602,11 @@ function activityMetricValue(a,key) {
   if(key==="moving_time_min") return (n(a.moving_time_s)??n(a.duration_s))!=null?(n(a.moving_time_s)??n(a.duration_s))/60:null;
   if(key==="derived_load") return derivedLoad(a);
   if(key==="calories_kcal") return activityCaloriesKcal(a);
+  if(key==="context_weight_kg")return contextualWeight(a);
+  if(key==="avg_power_wkg"||key==="normalized_power_wkg"){
+    const weight=contextualWeight(a),power=n(a[key==="avg_power_wkg"?"average_power":"normalized_power"]);
+    return weight>0&&power!=null?power/weight:null;
+  }
   if(/^z[1-5]_min$/.test(key)) return n(a[key.replace("_min","_s")])!=null?n(a[key.replace("_min","_s")])/60:null;
   if(key.startsWith("metrics.")) return n(safeJson(a.metrics_json,{})[key.slice(8)]);
   return n(a[key]);
@@ -1612,7 +1617,7 @@ function coreActivityMetricKeys(){
   return [
     "start_time","distance_km","duration_min","moving_time_min","avg_pace_min_km","avg_gap_pace_min_km",
     "avg_hr","max_hr","elevation_gain_m","calories_kcal","derived_load","training_load_score","trimp_score",
-    "apple_vo2max","own_vo2max_estimate","body_weight_kg","average_power","normalized_power","cadence_spm",
+    "apple_vo2max","own_vo2max_estimate","body_weight_kg","context_weight_kg","average_power","normalized_power","avg_power_wkg","normalized_power_wkg","cadence_spm",
     "hr_efficiency_drift_pct","gap_hr_efficiency_drift_pct","easy_zone_fraction","hard_zone_fraction"
   ];
 }
@@ -2943,12 +2948,18 @@ function workoutComparisonMetrics(a){
     ["HR model",mj.hr_prediction_model==="gradient_boosting"?"Gradient Boosting":mj.hr_prediction_model==="ridge"?"Ridge":"—",null,null],
     ["Average power",n(a.average_power)," W",0],
     ["Normalized power",n(a.normalized_power)," W",0],
+    ["Effective historical weight",contextualWeight(a)," kg",1],
+    ["Average power / weight",activityMetricValue(a,"avg_power_wkg")," W/kg",2],
+    ["Normalized power / weight",activityMetricValue(a,"normalized_power_wkg")," W/kg",2],
     ["Cadence",n(a.cadence_spm)," spm",0],
     ["Estimated steps",n(mj.estimated_total_steps),"",0],
     ["Best 5-min pace",n(mj.best_5min_pace_min_km)," min/km",null],
     ["Estimated VO₂max",n(a.own_vo2max_estimate)??n(a.estimated_vo2max),"",1],
     ["Apple VO₂max",n(a.apple_vo2max),"",1],
-    ...Object.entries(WELLNESS_CONTEXT_METRICS).filter(([k])=>wellnessWorkoutMetric(a,k)!=null).map(([k,[label,unit,digits]])=>[label+" (preceding wellness)",wellnessWorkoutMetric(a,k),unit,digits]),
+    ...Object.entries(WELLNESS_CONTEXT_METRICS).filter(([k])=>wellnessWorkoutMetric(a,k)!=null).map(([k,[label,unit,digits]])=>{
+      const day=k==="weight_kg"?mj.wellness_weight_day:k==="vo2max"?mj.wellness_vo2max_day:mj.wellness_recovery_day;
+      return [label+" (wellness"+(day?" · "+day:"")+")",wellnessWorkoutMetric(a,k),unit,digits];
+    }),
     ["Weather start temp",w.start_temp_c," °C",1],
     ["Weather start RH",w.start_humidity_pct,"%",0],
     ["Weather finish temp",w.end_temp_c," °C",1],
