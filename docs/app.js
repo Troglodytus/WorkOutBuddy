@@ -12,6 +12,7 @@ let activeAccountId = null;
 let accountGeneration = 0;
 let syncDialogGeneration=0,syncPollBusy=false,syncDialogBusy=false;
 let syncConnections=[];
+let wellnessRows=[],wellnessRevision=null,profileFormVitals=null;
 let caloriesBackfillRunning = false;
 let caloriesBackfillGeneration = 0;
 let passwordChangeVerified = null;
@@ -205,6 +206,8 @@ function bindUi() {
   el("changePasswordDialog").addEventListener("close",resetChangePassword);
   el("changePasswordForm").addEventListener("submit",submitChangePassword);
   bindWorkoutSyncUi();
+  el("wellnessMetric").addEventListener("change",renderWellness);
+  el("wellnessPeriod").addEventListener("change",renderWellness);
   setInterval(()=>void checkNewSyncedWorkouts(),120000);
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)void checkNewSyncedWorkouts();});
 }
@@ -350,6 +353,9 @@ async function submitChangePassword(event){
 
 function clearAccountCaches(){
   resetWorkoutSyncDialog(true);
+  wellnessRows=[];wellnessRevision=null;profileFormVitals=null;
+  if(el("wellnessCards"))el("wellnessCards").innerHTML="";
+  if(el("wellnessPlot")&&typeof Plotly!=="undefined")Plotly.purge(el("wellnessPlot"));
   passwordChangeVerified=null;lastLoginIdentifier="";
   ++caloriesBackfillGeneration;
   caloriesBackfillRunning=false;
@@ -401,7 +407,7 @@ async function enterApp(generation,owner){
   el("loginView").classList.remove("hidden");
   el("appView").classList.add("hidden");
   el("loginStatus").textContent="Loading your account…";
-  await Promise.all([loadProfile(),loadActivities(),loadAiHistory(),loadLatestTrainingPlan()]);
+  await Promise.all([loadProfile(),loadActivities(),loadAiHistory(),loadLatestTrainingPlan(),loadWellness()]);
   if(generation!==accountGeneration||owner!==userId())return;
   el("loginView").classList.add("hidden");
   el("appView").classList.remove("hidden");
@@ -644,6 +650,70 @@ async function backfillCaloriesInBackground(manual=false){
   }
 }
 
+
+const WELLNESS_METRICS={
+ weight_kg:["Weight"," kg",1],vo2max:["Wellness VO₂max"," ml/kg/min",1],
+ resting_hr_bpm:["Resting HR"," bpm",0],hrv_sdnn_ms:["HRV SDNN"," ms",1],
+ hrv_rmssd_ms:["HRV RMSSD"," ms",1],sleep_hours:["Sleep"," h",1],
+ sleeping_hr_bpm:["Sleeping HR"," bpm",0],readiness:["Readiness","",0],
+ fatigue:["Fatigue (0–4)","",0],stress:["Stress (0–4)","",0],
+ respiration_bpm:["Respiratory rate"," /min",1],spo2_pct:["SpO₂","%",1],
+ steps:["Daily steps","",0],sleep_score:["Sleep score","",0]
+};
+const WELLNESS_CONTEXT_METRICS={...WELLNESS_METRICS,
+ resting_hr_delta_bpm:["Resting HR vs 28-day median"," bpm",1],
+ hrv_sdnn_delta_pct:["SDNN vs 28-day median","%",1],hrv_rmssd_delta_pct:["RMSSD vs 28-day median","%",1]};
+async function loadWellness(){
+  const owner=userId(),generation=accountGeneration;
+  if(!owner)return;
+  const r=await client.from("wellness_daily").select("day,data,updated_at").eq("user_id",owner).eq("source","intervals").order("day",{ascending:false}).limit(400);
+  if(owner!==userId()||generation!==accountGeneration||r.error)return;
+  wellnessRows=r.data||[];
+  wellnessRevision=wellnessRows.reduce((v,r)=>!v||r.updated_at>v?r.updated_at:v,null);
+}
+function wellnessLocalDay(value=new Date()){
+  try{
+    const parts=new Intl.DateTimeFormat("en-CA",{timeZone:profile?.wellness_timezone||"UTC",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(value));
+    const get=type=>parts.find(p=>p.type===type)?.value;
+    return get("year")+"-"+get("month")+"-"+get("day");
+  }catch{return new Date(value).toISOString().slice(0,10);}
+}
+function renderWellness(){
+  const panel=el("wellnessPanel"),select=el("wellnessMetric"),plot=el("wellnessPlot");
+  if(!panel||!select||!plot)return;
+  const active=Object.keys(WELLNESS_METRICS).filter(k=>wellnessRows.some(r=>n(r.data?.[k])!=null));
+  const previous=select.value;
+  select.innerHTML=active.map(k=>'<option value="'+k+'">'+escapeHtml(WELLNESS_METRICS[k][0])+'</option>').join("");
+  if(active.includes(previous))select.value=previous;
+  else if(active.includes("resting_hr_bpm"))select.value="resting_hr_bpm";
+  el("wellnessStatus").textContent=wellnessRows.length?wellnessRows.length+" recorded days · latest "+wellnessRows[0].day:"No wellness history yet — connect Intervals.icu in Settings.";
+  el("wellnessCards").innerHTML=["weight_kg","vo2max","resting_hr_bpm","hrv_sdnn_ms","hrv_rmssd_ms","sleep_hours"].map(k=>{
+    const row=wellnessRows.find(r=>n(r.data?.[k])!=null);if(!row)return "";
+    const [label,unit,digits]=WELLNESS_METRICS[k];
+    return '<div class="metric"><div class="metric-value">'+escapeHtml(fmt(n(row.data[k]),digits,unit))+'</div><div class="metric-label">'+escapeHtml(label+" · "+row.day)+'</div></div>';
+  }).join("");
+  if(!active.length){plot.classList.add("hidden");if(typeof Plotly!=="undefined"&&plot._fullLayout)Plotly.purge(plot);return;}
+  plot.classList.remove("hidden");
+  if(typeof Plotly==="undefined")return;
+  const key=select.value,metric=WELLNESS_METRICS[key],days=n(el("wellnessPeriod").value,90);
+  const end=Date.parse(wellnessLocalDay()+"T00:00:00Z");
+  const map=new Map(wellnessRows.map(r=>[r.day,r.data]));
+  const x=[],y=[];
+  for(let i=days-1;i>=0;i--){
+    const day=new Date(end-i*86400000).toISOString().slice(0,10);
+    x.push(day);y.push(n(map.get(day)?.[key]));
+  }
+  Plotly.react(plot,[{x,y,type:"scatter",mode:"lines+markers",connectgaps:false,line:{color:"#2563eb",width:2},marker:{size:5},hovertemplate:"%{x}<br>%{y:.1f}<extra></extra>"}],
+    {margin:{l:55,r:15,t:12,b:42},xaxis:{type:"date"},yaxis:{title:metric[0]+metric[1]},paper_bgcolor:"transparent",plot_bgcolor:"transparent"},{responsive:true,displaylogo:false});
+}
+function contextualWeight(a){
+  const mj=safeJson(a.metrics_json,{});
+  const native=n(a.body_weight_kg);
+  if(native!=null&&!mj.inherited_workout_values?.body_weight_kg)return native;
+  return n(mj.wellness_weight_kg)??native;
+}
+function wellnessWorkoutMetric(a,k){return n(safeJson(a.metrics_json,{})["wellness_"+k]);}
+
 function renderAll() {
   renderHome();
   renderHistory();
@@ -651,6 +721,7 @@ function renderAll() {
   renderAnalysis();
 }
 function renderHome() {
+  renderWellness();
   renderRecommendation();
   renderQuickStats();
   renderPlan();
@@ -1036,7 +1107,12 @@ function recentVo2Evidence(asOf=new Date(),allowProfileFallback=true){
   const recent=activities.filter(a=>{
     const t=new Date(a.start_time).getTime();return t<=end&&t>=cutoff;
   }).sort((a,b)=>new Date(b.start_time)-new Date(a.start_time));
-  const apple=recent.map(a=>n(a.apple_vo2max)).filter(v=>v!=null&&v>=20&&v<=80).slice(0,8);
+  const directApple=recent.filter(a=>!safeJson(a.metrics_json,{}).inherited_workout_values?.apple_vo2max&&n(a.apple_vo2max)!=null&&n(a.apple_vo2max)>=20&&n(a.apple_vo2max)<=80);
+  const day=wellnessLocalDay(asOf),minDay=new Date(end-90*86400000).toISOString().slice(0,10);
+  const daily=wellnessRows.filter(r=>r.day<day&&r.day>=minDay&&n(r.data?.vo2max)!=null&&n(r.data.vo2max)>=20&&n(r.data.vo2max)<=80).slice(0,3);
+  if(daily.length&&(!directApple.length||daily[0].day>=wellnessLocalDay(directApple[0].start_time)))
+    return {value:median(daily.map(r=>n(r.data.vo2max))),source:"recent Intervals wellness VO₂max",samples:daily.length};
+  const apple=directApple.map(a=>n(a.apple_vo2max)).slice(0,8);
   if(apple.length)return {value:median(apple),source:"recent Apple VO₂max",samples:apple.length};
   const own=recent.map(a=>n(a.own_vo2max_estimate)??n(a.estimated_vo2max)).filter(v=>v!=null&&v>=20&&v<=80).slice(0,8);
   if(own.length)return {value:median(own),source:"WorkOutBuddy VO₂ estimate",samples:own.length};
@@ -1500,6 +1576,10 @@ function activityCaloriesKcal(a){
   return window.WorkoutBuddyCalories?.nonnegative(metadata.calories_kcal??a?.calories_kcal)??null;
 }
 function humanMetricName(key) {
+  if(key.startsWith("metrics.wellness_")){
+    const metric=WELLNESS_CONTEXT_METRICS[key.slice("metrics.wellness_".length)];
+    if(metric)return metric[0]+(metric[1]?" ("+metric[1].trim()+")":"")+" · preceding data";
+  }
   const known={
     start_time:"Date / time",distance_km:"Distance (km)",duration_min:"Duration (min)",moving_time_min:"Moving time (min)",
     derived_load:"Training load",calories_kcal:"Calories burned (kcal)",avg_hr:"Average HR",max_hr:"Maximum HR",avg_pace_min_km:"Pace (min/km)",
@@ -1539,6 +1619,7 @@ function coreActivityMetricKeys(){
 function activityMetricKeys() {
   const full=!!el("fullStatisticsToggle").checked;
   const keys=new Set(coreActivityMetricKeys());
+  Object.keys(WELLNESS_CONTEXT_METRICS).forEach(k=>{if(activities.some(a=>wellnessWorkoutMetric(a,k)!=null))keys.add("metrics.wellness_"+k);});
   if(!full)return Array.from(keys);
   ["elevation_loss_m","estimated_vo2max","km_gap_hr_efficiency_drift_pct","z1_min","z2_min","z3_min","z4_min","z5_min"].forEach(k=>keys.add(k));
   const skip=new Set(["id","user_id","source_external_id","raw_file_path","file_sha256","dedupe_key","metrics_json","created_at","updated_at","original_start_time","name","sport_type","sport_category","source","local_timezone"]);
@@ -1563,6 +1644,7 @@ const HISTORY_METRIC_CATEGORIES=[
 ];
 function metricCategory(key){
   const k=key.toLowerCase();
+  if(k.includes("wellness_"))return /weight|vo2/.test(k)?"VO₂max & body":/resting_hr|sleeping_hr|hrv/.test(k)?"Heart rate & training zones":"Training load & recovery";
   if(k==="start_time" || /date|time_of_day|timestamp|elapsed_time|duration|moving_time|_time_s$/.test(k))
     return "Date & duration";
   if(/heart|(^|_)hr|_hr_|pulse|zone|z[1-6]_|rhr|heart_rate/.test(k))
@@ -2135,7 +2217,7 @@ function calculateAdvancedMetrics(rows,activity){
     best10=bestMeanOverWindow(rows,"speed_mps",600),best20=bestMeanOverWindow(rows,"speed_mps",1200);
   const bestP1=bestMeanOverWindow(rows,"power_w",60),bestP5=bestMeanOverWindow(rows,"power_w",300),bestP20=bestMeanOverWindow(rows,"power_w",1200);
 
-  const weight=n(activity.body_weight_kg)??n(profile&&profile.current_weight_kg),height=n(profile&&profile.height_cm);
+  const weight=contextualWeight(activity)??n(profile&&profile.current_weight_kg),height=n(profile&&profile.height_cm);
   const bmi=weight&&height?weight/Math.pow(height/100,2):null;
   const gpsCount=rows.filter(r=>r.lat!=null&&r.lon!=null).length,hrCount=rows.filter(r=>r.heart_rate!=null).length,powerCount=rows.filter(r=>r.power_w!=null).length;
   const vo2Demand=weightedRowMean(rows,"vo2_demand");
@@ -2866,6 +2948,7 @@ function workoutComparisonMetrics(a){
     ["Best 5-min pace",n(mj.best_5min_pace_min_km)," min/km",null],
     ["Estimated VO₂max",n(a.own_vo2max_estimate)??n(a.estimated_vo2max),"",1],
     ["Apple VO₂max",n(a.apple_vo2max),"",1],
+    ...Object.entries(WELLNESS_CONTEXT_METRICS).filter(([k])=>wellnessWorkoutMetric(a,k)!=null).map(([k,[label,unit,digits]])=>[label+" (preceding wellness)",wellnessWorkoutMetric(a,k),unit,digits]),
     ["Weather start temp",w.start_temp_c," °C",1],
     ["Weather start RH",w.start_humidity_pct,"%",0],
     ["Weather finish temp",w.end_temp_c," °C",1],
@@ -4254,6 +4337,7 @@ function bindWorkoutSyncUi(){
   }
   el("syncIntervalsConnect").addEventListener("click",()=>void connectPersonalIntervals());
   el("syncIntervalsNow").addEventListener("click",()=>void syncIntervalsNow());
+  el("saveWellnessSettings").addEventListener("click",()=>void saveWellnessSyncSettings());
   el("syncCopyEndpoint").addEventListener("click",()=>void copySyncField("syncTokenEndpoint"));
   el("syncCopyToken").addEventListener("click",()=>void copySyncField("syncTokenValue"));
   el("syncHideToken").addEventListener("click",hideSyncToken);
@@ -4261,6 +4345,9 @@ function bindWorkoutSyncUi(){
 function openWorkoutSync(){
   if(!userId())return;
   resetWorkoutSyncDialog();
+  el("wellnessSyncEnabled").checked=profile?.wellness_sync_enabled!==false;
+  el("wellnessAutoProfile").checked=profile?.wellness_auto_profile!==false;
+  el("wellnessTimezone").value=profile?.wellness_timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";
   el("syncIntervalsSince").value=new Date(Date.now()-60*86400000).toISOString().slice(0,10);
   el("workoutSyncDialog").showModal();
   void loadWorkoutSyncStatus();
@@ -4300,6 +4387,7 @@ function renderWorkoutSyncStatus(data){
       parts.push((r.imported||0)+" imported · "+(r.duplicates||0)+" matched ("+(r.enriched||0)+" enriched) · "+(r.failed||0)+" failed");
       if(r.skipped)parts.push(r.skipped+" restricted or unsupported");
       if(r.more)parts.push("More history will be imported on subsequent runs.");
+      if(r.wellness)parts.push(r.wellness.error?"Wellness: "+r.wellness.error:r.wellness.disabled?"Wellness disabled":"Wellness: "+(r.wellness.days_available||0)+" days available, "+(r.wellness.days_changed||0)+" changed, "+(r.wellness.workouts_contextualized||0)+" workouts updated"+(r.wellness.profile_updated?" · profile updated":""));
     }
     if(c?.last_error)parts.push(c.last_error);
     detail.textContent=parts.join(" · ");
@@ -4374,6 +4462,16 @@ async function connectPersonalIntervals(){
     el("workoutSyncNotice").textContent="Connected. Choose Sync now for an immediate import; scheduled runs follow automatically.";
   });
 }
+async function saveWellnessSyncSettings(){
+  const owner=userId(),generation=accountGeneration,zone=el("wellnessTimezone").value.trim();
+  if(!owner)return;
+  try{new Intl.DateTimeFormat("en-US",{timeZone:zone}).format(new Date());}catch{el("workoutSyncNotice").textContent="Enter a valid IANA timezone, e.g. Europe/Vienna.";return;}
+  const r=await client.from("profiles").update({wellness_sync_enabled:el("wellnessSyncEnabled").checked,wellness_auto_profile:el("wellnessAutoProfile").checked,wellness_timezone:zone}).eq("user_id",owner).select("*").single();
+  if(owner!==userId()||generation!==accountGeneration)return;
+  if(r.error){el("workoutSyncNotice").textContent=r.error.message;return;}
+  await loadProfile();
+  if(owner===userId())el("workoutSyncNotice").textContent="Wellness settings saved. Press Sync now to import the latest daily records.";
+}
 async function syncIntervalsNow(){
   await syncDialogAction({action:"sync",provider:"intervals"},"Synchronizing workouts…",async data=>{
     el("workoutSyncNotice").textContent=data?.busy?"An automatic sync is already running.":
@@ -4386,17 +4484,24 @@ async function checkNewSyncedWorkouts(force=false){
   const owner=userId(),generation=accountGeneration;
   syncPollBusy=true;
   try{
-    const r=await client.from("activities").select("id,updated_at").eq("user_id",owner).order("updated_at",{ascending:false}).limit(1).maybeSingle();
-    if(r.error||!r.data||owner!==userId()||generation!==accountGeneration)return;
-    if(!force&&activities.some(a=>a.id===r.data.id&&a.updated_at===r.data.updated_at))return;
-    streamCache.clear();
-    await loadActivities();
+    const [r,w,p]=await Promise.all([
+      client.from("activities").select("id,updated_at").eq("user_id",owner).order("updated_at",{ascending:false}).limit(1).maybeSingle(),
+      client.from("wellness_daily").select("updated_at").eq("user_id",owner).order("updated_at",{ascending:false}).limit(1).maybeSingle(),
+      client.from("profiles").select("updated_at").eq("user_id",owner).maybeSingle()
+    ]);
+    if(r.error||owner!==userId()||generation!==accountGeneration)return;
+    const workoutChanged=r.data?!activities.some(a=>a.id===r.data.id&&a.updated_at===r.data.updated_at):activities.length>0;
+    const wellnessChanged=!w.error&&(w.data?.updated_at||null)!==wellnessRevision;
+    const profileChanged=!p.error&&p.data?.updated_at!==profile?.updated_at;
+    if(!force&&!workoutChanged&&!wellnessChanged&&!profileChanged)return;
+    if(force||workoutChanged)streamCache.clear();
+    await Promise.all([force||workoutChanged?loadActivities():Promise.resolve(),loadWellness(),loadProfile()]);
     if(owner!==userId()||generation!==accountGeneration)return;
     renderAll();void refreshHrZoneEstimation();
     inheritedVitalsPending.then(()=>{
       if(owner===userId()&&generation===accountGeneration)void enrichMetricsInBackground();
     });
-    toast("New or enriched workouts loaded.");
+    toast("Workouts and wellness refreshed.");
   }catch(_){/* a transient network failure should not interrupt training views */}
   finally{syncPollBusy=false;}
 }
@@ -4405,6 +4510,9 @@ function openSettings(){
   const p=profile||defaultProfile(),g=p.goals||{},t=p.training_preferences||{},z=p.hr_zones||{};
   el("profileName").value=p.display_name||"";el("profileBirthdate").value=p.birthdate||"";el("profileHeight").value=n(p.height_cm,178);
   el("profileWeight").value=n(p.current_weight_kg,75);el("profileVo2").value=n(p.profile_vo2max,45);
+  profileFormVitals={weight:el("profileWeight").value,vo2:el("profileVo2").value};
+  const prov=p.wellness_profile_provenance||{};
+  el("wellnessProfileSource").textContent=["weight","vo2max"].map(k=>prov[k]?.day?(k==="weight"?"Weight":"VO₂max")+": "+prov[k].source+" · "+prov[k].day:"").filter(Boolean).join(" | ");
   el("goalType").value=g.primary_goal||"general";el("goalDate").value=g.goal_date||"";el("goalTargetTime").value=formatRaceTimeInput(n(g.target_minutes));
   el("weeklyRunDays").value=n(t.weekly_run_days,3);el("weeklyStrengthDays").value=n(t.strength_sessions,2);el("trainingAggressiveness").value=String(n(t.training_aggressiveness,3));el("longRunDay").value=String(t.long_run_day==null?6:t.long_run_day);
   el("z1Max").value=n(z.z1_max,130);el("z2Max").value=n(z.z2_max,150);el("z3Max").value=n(z.z3_max,165);el("z4Max").value=n(z.z4_max,178);el("z5Max").value=n(z.z5_max,220);
@@ -4419,7 +4527,10 @@ async function saveSettings(event){
     hr_zones:{z1_max:n(el("z1Max").value,130),z2_max:n(el("z2Max").value,150),z3_max:n(el("z3Max").value,165),z4_max:n(el("z4Max").value,178),z5_max:n(el("z5Max").value,220)}
   };
   el("settingsStatus").textContent="Saving…";
-  const res=await client.from("profiles").upsert(row).select().single();
+  // Don't re-save stale profile measurements if the user did not edit them.
+  if(profileFormVitals&&el("profileWeight").value===profileFormVitals.weight)delete row.current_weight_kg;
+  if(profileFormVitals&&el("profileVo2").value===profileFormVitals.vo2)delete row.profile_vo2max;
+  const res=await client.from("profiles").update(row).eq("user_id",userId()).select().single();
   if(res.error){el("settingsStatus").textContent=res.error.message;return;}
   profile=res.data;profile.hr_zones=safeJson(profile.hr_zones,{});profile.goals=safeJson(profile.goals,{});profile.training_preferences=safeJson(profile.training_preferences,{});
   el("settingsStatus").textContent="Saved.";renderAll();void refreshHrZoneEstimation();setTimeout(()=>el("settingsDialog").close(),500);
