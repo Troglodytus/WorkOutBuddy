@@ -1,6 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
 import { Decoder, Stream } from "npm:@garmin/fitsdk@21.218.0";
 import { appleModel, fitModel, buildActivity } from "./model.js";
+import { normalizeWellness } from "./wellness.js";
 
 const MAX_BYTES=12*1024*1024;
 const MAX_WORKOUTS=20;
@@ -186,6 +187,23 @@ function allowedIntervalsActivity(a:any){
   if(!source||/strava|garmin/.test(source))return false;
   return typeof a?.id==="string"&&/^[A-Za-z0-9_-]{1,120}$/.test(a.id)&&!!a.file_type;
 }
+async function syncIntervalsWellness(owner:string,key:string,c:any){
+  const p=requireOk(await admin.from("profiles").select("wellness_sync_enabled,wellness_timezone").eq("user_id",owner).maybeSingle(),"Could not load wellness settings.");
+  if(!p?.wellness_sync_enabled)return {disabled:true,days_changed:0,workouts_contextualized:0,profile_updated:false};
+  const now=Date.now();
+  // Up to one year, including a lead-in before the requested workout history.
+  const oldest=dateStr(new Date(Math.max(now-364*86400000,Date.parse(c.since_date+"T00:00:00Z")-90*86400000)));
+  let newest=dateStr(new Date(now));
+  try{
+    newest=new Intl.DateTimeFormat("en-CA",{timeZone:p.wellness_timezone||"UTC",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(now));
+    if(!/^\d{4}-\d\d-\d\d$/.test(newest))newest=dateStr(new Date(now));
+  }catch{}
+  const response=await icuFetch("/athlete/0/wellness?oldest="+encodeURIComponent(oldest)+"&newest="+encodeURIComponent(newest),key);
+  if(!response.ok)throw new HttpError("Wellness API returned HTTP "+response.status+".",response.status===429?429:502);
+  const records=normalizeWellness(parseJson(await readBytes(response as unknown as Request,4*1024*1024)),oldest,newest);
+  const result=requireOk(await admin.rpc("workout_sync_wellness",{p_user:owner,p_rows:records}),"Wellness history could not be saved.");
+  return {...result,days_available:records.length};
+}
 async function syncIntervals(owner:string){
   const c=await connection(owner,"intervals");
   if(!c?.enabled||c.mode!=="personal")throw new HttpError("Connect your personal Intervals account first.",409);
@@ -196,9 +214,12 @@ async function syncIntervals(owner:string){
   if(!locked)return {busy:true,imported:0,duplicates:0,failed:0};
   const results:any[]=[];
   let skipped=0,more=false;
+  let wellness:any={};
   try{
     const key=requireOk(await admin.rpc("workout_sync_interval_credential",{p_user:owner,p_action:"get"}),"Could not load Intervals credential.");
     if(typeof key!=="string"||!key)throw new HttpError("Intervals credential is unavailable.",409);
+    try{wellness=await syncIntervalsWellness(owner,key,c);}
+    catch(e){wellness={error:e instanceof HttpError?e.message:"Wellness sync failed."};}
     const zones=await profileZones(owner);
     // Scan the requested history in bounded date chunks. Existing receipts
     // make overlapping runs idempotent. Process a small batch per invocation.
@@ -235,11 +256,15 @@ async function syncIntervals(owner:string){
       if(more)break;
       end=start-86400000;
     }
-    const counts={...tally(results),skipped,more};
+    if(!wellness.error&&!wellness.disabled&&results.some(x=>x.status==="imported")){
+      try{const ctx=requireOk(await admin.rpc("workout_sync_wellness",{p_user:owner,p_rows:[]}),"New workout wellness context could not be applied.");wellness.workouts_contextualized=(wellness.workouts_contextualized||0)+(ctx.workouts_contextualized||0);}
+      catch(e){wellness.error="New workout context will be retried on the next sync.";}
+    }
+    const counts={...tally(results),skipped,more,wellness};
     await setStatus(owner,"intervals",counts,counts.failed?"Some activities could not be downloaded or decoded.":null);
     return counts;
   }catch(e){
-    await setStatus(owner,"intervals",{...tally(results),skipped,more},e instanceof HttpError?e.message:"Intervals synchronization failed.");
+    await setStatus(owner,"intervals",{...tally(results),skipped,more,wellness},e instanceof HttpError?e.message:"Intervals synchronization failed.");
     throw e;
   }finally{
     await admin.from(table).update({lease_until:null}).eq("user_id",owner).eq("provider","intervals").eq("lease_until",lease);
