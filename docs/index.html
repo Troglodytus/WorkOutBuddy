@@ -498,9 +498,22 @@
       </section>
       <section class="sync-service">
         <div class="sync-service-title"><h3>Garmin Connect</h3><span id="syncGarminState" class="sync-state">Not connected</span></div>
-        <p class="muted small-note">Personal API: run the optional relay on a computer you operate. Enter your Garmin key locally, never here. The relay sends only your FIT workouts to your account. Direct multi-user Garmin authorization requires Garmin approval.</p>
-        <div id="syncGarminDetails" class="small-note muted"></div>
-        <div class="sync-actions"><button type="button" class="secondary" id="syncGarminToken">Generate upload token</button><button type="button" class="secondary" id="syncGarminDisconnect" disabled>Disconnect</button><a href="./garmin_sync.py" download>Download Python relay</a><a href="./sync_setup.html" target="_blank" rel="noopener noreferrer">Instructions</a></div>
+        <div id="garminOAuthStatus" class="muted small-note" role="status">Checking developer access…</div>
+        <p class="muted small-note">Connect your Garmin account securely in your browser. New workouts arrive automatically from Garmin Connect; no local software is required. Starter Access does not include historical backfill.</p>
+        <a id="garminPrivacyLink" class="hidden" target="_blank" rel="noopener noreferrer">Read the Garmin data privacy notice</a>
+        <label id="garminImportConsentLabel"><input id="garminImportConsent" type="checkbox"> I consent to importing my Garmin workouts and processing them in WorkoutBuddy's local training analysis as described in the privacy notice.</label>
+        <div class="sync-actions">
+          <button type="button" class="primary" id="garminOAuthConnect" disabled>Connect Garmin account</button>
+          <button type="button" class="secondary" id="garminOAuthSync" disabled>Sync now</button>
+          <button type="button" class="secondary" id="garminOAuthDisconnect" disabled>Disconnect Garmin</button>
+        </div>
+        <p id="garminAiNotice" class="muted small-note">External AI coach access for Garmin-derived data requires separate approval and consent.</p>
+        <label><input id="garminAiConsent" type="checkbox" disabled> Allow Garmin-derived data to be included in the external AI coach's OpenAI requests (optional).</label>
+        <details><summary>Legacy personal relay (optional)</summary>
+          <p class="muted small-note">The old locally operated relay remains available if you already use it. It is not required for Garmin Connect authorization.</p>
+          <div id="syncGarminDetails" class="small-note muted"></div>
+          <div class="sync-actions"><button type="button" class="secondary" id="syncGarminToken">Generate relay upload token</button><button type="button" class="secondary" id="syncGarminDisconnect" disabled>Disconnect relay</button><a href="./garmin_sync.py" download>Download Python relay</a></div>
+        </details>
       </section>
       <section class="sync-service">
         <div class="sync-service-title"><h3>Strava</h3><span class="sync-state">Not available</span></div>
@@ -558,6 +571,6 @@
   <script src="./stats_trend.js?v=1.1.0"></script>
   <script src="./workout_profile_fallback.js?v=1.2.0"></script>
   <script src="./workout_calories.js?v=1.3.0"></script>
-  <script src="./app.js?v=1.5.0"></script>
+  <script src="./app.js?v=1.6.0"></script>
 </body>
 </html>
