@@ -13,6 +13,7 @@ let accountGeneration = 0;
 let syncDialogGeneration=0,syncPollBusy=false,syncDialogBusy=false;
 let syncConnections=[];
 let garminOAuthBusy=false,garminOAuthStatusData=null;
+let garminPersonalBusy=false,garminPersonalData=null;
 let wellnessRows=[],wellnessRevision=null,profileFormVitals=null;
 let caloriesBackfillRunning = false;
 let caloriesBackfillGeneration = 0;
@@ -4319,6 +4320,7 @@ function resetWorkoutSyncDialog(close=false){
   ++syncDialogGeneration;syncConnections=[];syncDialogBusy=false;
   garminOAuthBusy=false;garminOAuthStatusData=null;
   if(el("garminOAuthConnect"))resetGarminOAuthUi();
+  resetGarminPersonalUi();
   const dialog=el("workoutSyncDialog");
   if(!dialog)return;
   ["syncTokenValue","syncTokenEndpoint","syncIntervalsKey"].forEach(id=>el(id).value="");
@@ -4347,6 +4349,7 @@ function bindWorkoutSyncUi(){
   el("syncAppleToken").addEventListener("click",()=>void createWorkoutUploadToken("apple"));
   el("syncGarminToken").addEventListener("click",()=>void createWorkoutUploadToken("garmin"));
   el("garminOAuthConnect").addEventListener("click",()=>void garminOAuthAction("start"));
+  for(const [id,action] of [["garminPersonalConnect","connect"],["garminPersonalSync","sync"],["garminPersonalDisconnect","disconnect"],["garminPersonalSaveAuto","auto"]])el(id).addEventListener("click",()=>void garminPersonalAction(action));
   el("garminOAuthSync").addEventListener("click",()=>void garminOAuthAction("sync"));
   el("garminOAuthDisconnect").addEventListener("click",()=>void garminOAuthAction("disconnect"));
   el("garminImportConsent").addEventListener("change",()=>renderGarminOAuthStatus(garminOAuthStatusData));
@@ -4419,7 +4422,76 @@ async function loadWorkoutSyncStatus(){
     const data=await callWorkoutSync({action:"status"});
     if(syncDialogCurrent(ticket,owner))renderWorkoutSyncStatus(data);
   }catch(e){if(syncDialogCurrent(ticket,owner))el("workoutSyncNotice").textContent=e.message;}
-  if(syncDialogCurrent(ticket,owner))await loadGarminOAuthStatus();
+  if(syncDialogCurrent(ticket,owner))await Promise.all([loadGarminOAuthStatus(),loadGarminPersonalStatus()]);
+}
+
+
+function updateGarminConnectionBadge(){
+ const personal=!!garminPersonalData?.connection,oauth=!!garminOAuthStatusData?.connection?.enabled,relay=syncConnections.some(x=>x.provider==="garmin"&&x.enabled);
+ el("syncGarminState").textContent=personal?"Connected · Personal API":oauth?"Connected · Garmin OAuth":relay?"Relay upload token active":"Not connected";
+ el("syncGarminState").classList.toggle("connected",personal||oauth||relay);
+}
+function resetGarminPersonalUi(){
+ garminPersonalBusy=false;garminPersonalData=null;
+ if(!el("garminPersonalKey"))return;
+ el("garminPersonalKey").value="";
+ el("garminPersonalSince").value=new Date(Date.now()-60*86400000).toISOString().slice(0,10);
+ el("garminPersonalAuto").checked=true;
+ el("garminPersonalConsent").checked=false;
+ el("garminPersonalStatus").textContent="Checking personal connection…";
+ el("garminPersonalConnect").disabled=false;
+ for(const id of ["garminPersonalSync","garminPersonalDisconnect","garminPersonalSaveAuto"])el(id).disabled=true;
+}
+async function callGarminPersonal(body){
+ const res=await client.functions.invoke("garmin-personal",{body});
+ if(res.error){let msg="Garmin Personal API service unavailable.";try{const x=await res.error.context?.json();if(typeof x?.error==="string")msg=x.error;}catch(_){}throw Error(msg);}
+ return res.data;
+}
+function renderGarminPersonal(data){
+ garminPersonalData=data;
+ const c=data?.connection,parts=[c?(c.auto_sync?"Connected · automatic":"Connected · manual"):"Not connected · paste your own key"];
+ if(c){
+  el("garminPersonalSince").value=c.since_date;
+  el("garminPersonalAuto").checked=c.auto_sync;
+  if(c.last_sync_at)parts.push("Last sync: "+new Date(c.last_sync_at).toLocaleString());
+  if(c.last_result&&Object.keys(c.last_result).length){const r=c.last_result;parts.push((r.imported||0)+" imported · "+(r.matched||0)+" matched ("+(r.enriched||0)+" enriched) · "+(r.failed||0)+" failed");if(r.more)parts.push("More history pending");}
+  if(c.last_error)parts.push(c.last_error);
+ }
+ el("garminPersonalStatus").textContent=parts.join(" · ");
+ el("garminPersonalConnect").textContent=c?"Update key & synchronize":"Connect & synchronize";
+ el("garminPersonalConnect").disabled=garminPersonalBusy;
+ for(const id of ["garminPersonalSync","garminPersonalDisconnect","garminPersonalSaveAuto"])el(id).disabled=garminPersonalBusy||!c;
+ updateGarminConnectionBadge();
+}
+async function loadGarminPersonalStatus(){
+ const ticket=syncDialogGeneration,owner=userId();if(!owner)return;
+ try{const data=await callGarminPersonal({action:"status"});if(syncDialogCurrent(ticket,owner))renderGarminPersonal(data);}
+ catch(e){if(syncDialogCurrent(ticket,owner))el("garminPersonalStatus").textContent=e.message;}
+}
+async function garminPersonalAction(action){
+ if(garminPersonalBusy||!userId())return;
+ const ticket=syncDialogGeneration,owner=userId(),body={action};
+ if(action==="connect"){
+  body.apiKey=el("garminPersonalKey").value.trim();body.sinceDate=el("garminPersonalSince").value;body.autoSync=el("garminPersonalAuto").checked;body.consent=el("garminPersonalConsent").checked;
+  if(!body.apiKey||!body.sinceDate||!body.consent){el("workoutSyncNotice").textContent="Enter your key and history date and confirm consent.";return;}
+  el("garminPersonalKey").value="";
+ }
+ if(action==="auto")body.enabled=el("garminPersonalAuto").checked;
+ if(action==="disconnect"&&!confirm("Disconnect and delete your stored Garmin key? Existing workouts remain."))return;
+ garminPersonalBusy=true;
+ for(const id of ["garminPersonalConnect","garminPersonalSync","garminPersonalDisconnect","garminPersonalSaveAuto"])el(id).disabled=true;
+ el("workoutSyncNotice").textContent=action==="connect"?"Validating Garmin key…":"Updating Garmin connection…";
+ try{
+  let data=await callGarminPersonal(body);
+  if(!syncDialogCurrent(ticket,owner))return;
+  if(action==="connect"){el("workoutSyncNotice").textContent="Key connected. Importing first batch…";data=await callGarminPersonal({action:"sync"});}
+  if(!syncDialogCurrent(ticket,owner))return;
+  if(action==="connect"||action==="sync"){
+   el("workoutSyncNotice").textContent=data.busy?"Garmin sync is already running.":(data.imported||0)+" imported · "+(data.matched||0)+" matched · "+(data.enriched||0)+" enriched · "+(data.failed||0)+" failed"+(data.more?". More history pending.":".");
+   await checkNewSyncedWorkouts(true);
+  }else el("workoutSyncNotice").textContent=action==="disconnect"?"Garmin key deleted. Existing workouts retained.":"Automatic sync preference saved.";
+ }catch(e){if(syncDialogCurrent(ticket,owner))el("workoutSyncNotice").textContent=e.message;}
+ finally{delete body.apiKey;if(syncDialogCurrent(ticket,owner)){garminPersonalBusy=false;await Promise.all([loadGarminPersonalStatus(),loadGarminOAuthStatus()]);}}
 }
 
 function resetGarminOAuthUi(){
@@ -4447,8 +4519,7 @@ function renderGarminOAuthStatus(data){
   if(c){parts.push((c.pending||0)+" pending deliveries");if(c.last_sync_at)parts.push("Last sync: "+new Date(c.last_sync_at).toLocaleString());if(c.last_error)parts.push(c.last_error);}
   el("garminOAuthStatus").textContent=parts.join(" · ");
   const relay=syncConnections.some(x=>x.provider==="garmin"&&x.enabled);
-  el("syncGarminState").textContent=connected?"Connected · Garmin OAuth":relay?"Relay upload token active":"Not connected";
-  el("syncGarminState").classList.toggle("connected",connected||relay);
+  updateGarminConnectionBadge();
   const link=el("garminPrivacyLink");
   try{const u=new URL(data.privacy_url||"");if(u.protocol!=="https:")throw Error();link.href=u.href;link.classList.remove("hidden");}catch{link.removeAttribute("href");link.classList.add("hidden");}
   el("garminOAuthConnect").disabled=garminOAuthBusy||!data.available||connected||!el("garminImportConsent").checked;
