@@ -224,9 +224,9 @@ async function processOwner(uid:string,max=2){
  }finally{await release(uid,l.lease);}
 }
 async function scheduled(){
- if(!configReady())return {enabled:false};
- // Delete expired authorization states; only process pending deliveries.
+ // Expired states are cleaned even if the integration is later disabled.
  ok(await admin.from(states).delete().lt("expires_at",now()));
+ if(!configReady())return {enabled:false};
  const rows=ok(await admin.from(queue).select("user_id").lte("next_attempt",now()).order("created_at").limit(20));
  let processed=0;
  for(const uid of [...new Set<string>(rows.map((r:any)=>r.user_id))].slice(0,2)){
