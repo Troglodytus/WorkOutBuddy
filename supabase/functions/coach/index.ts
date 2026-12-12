@@ -74,6 +74,16 @@ Deno.serve(async (req: Request) => {
     return Response.json({ error: "Invalid or expired session" }, { status: 401, headers: corsHeaders });
   }
 
+  // Garmin-derived data may also influence aggregate and ML metrics, so
+  // block the entire external AI request unless both approval and consent exist.
+  const garminGuard = await supabase.from("garmin_oauth_ai_guard").select("has_data,consent").eq("user_id",user.id).maybeSingle();
+  if(garminGuard.error){
+    return Response.json({error:"Could not verify Garmin data-processing consent. No external AI request was sent."},{status:503,headers:corsHeaders});
+  }
+  if(garminGuard.data?.has_data && (Deno.env.get("GARMIN_AI_PROCESSING_APPROVED")!=="true" || !garminGuard.data.consent)){
+    return Response.json({error:"External AI coaching is disabled for this account because it contains Garmin-derived data without approved AI processing and your explicit consent. Local analysis is still available."},{status:403,headers:corsHeaders});
+  }
+
   const apiKey = Deno.env.get("OPENAI_API_KEY");
   if (!apiKey) {
     return Response.json({ error: "OPENAI_API_KEY is not configured" }, { status: 500, headers: corsHeaders });
