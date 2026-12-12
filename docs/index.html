@@ -498,6 +498,17 @@
       </section>
       <section class="sync-service">
         <div class="sync-service-title"><h3>Garmin Connect</h3><span id="syncGarminState" class="sync-state">Not connected</span></div>
+        <div id="garminPersonalStatus" class="muted small-note" role="status">Checking personal connection…</div>
+        <p class="muted small-note">Use your own Garmin Personal API key. No developer registration or local software required for this option. <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener noreferrer">Create or manage your key in Garmin Connect</a>.</p>
+        <div class="form-grid">
+          <label>Personal API key<input id="garminPersonalKey" type="password" maxlength="2048" autocomplete="off" placeholder="Paste your own Garmin key"></label>
+          <label>Import history from<input id="garminPersonalSince" type="date"></label>
+        </div>
+        <label><input id="garminPersonalAuto" type="checkbox" checked> Automatically synchronize workouts</label>
+        <label><input id="garminPersonalConsent" type="checkbox"> I confirm this is my own Garmin account, have reviewed the Personal API terms, am authorized to use this key with WorkoutBuddy, and consent to encrypted server-side storage and workout imports. Project administrators with privileged access can technically access server credentials.</label>
+        <div class="sync-actions"><button type="button" class="primary" id="garminPersonalConnect">Connect &amp; synchronize</button><button type="button" class="secondary" id="garminPersonalSync" disabled>Sync now</button><button type="button" class="secondary" id="garminPersonalDisconnect" disabled>Disconnect personal key</button><button type="button" class="secondary" id="garminPersonalSaveAuto" disabled>Save automatic sync</button></div>
+        <p class="muted small-note">New workouts are checked about every 30 minutes, with faster history batches. Garmin health/wellness import is not yet available through this connection. The external AI coach requires separate approval and consent for Garmin-derived data.</p>
+        <details><summary>Official Garmin OAuth (developer application)</summary>
         <div id="garminOAuthStatus" class="muted small-note" role="status">Checking developer access…</div>
         <p class="muted small-note">Connect your Garmin account securely in your browser. New workouts arrive automatically from Garmin Connect; no local software is required. Starter Access does not include historical backfill.</p>
         <a id="garminPrivacyLink" class="hidden" target="_blank" rel="noopener noreferrer">Read the Garmin data privacy notice</a>
@@ -507,6 +518,7 @@
           <button type="button" class="secondary" id="garminOAuthSync" disabled>Sync now</button>
           <button type="button" class="secondary" id="garminOAuthDisconnect" disabled>Disconnect Garmin</button>
         </div>
+        </details>
         <p id="garminAiNotice" class="muted small-note">External AI coach access for Garmin-derived data requires separate approval and consent.</p>
         <label><input id="garminAiConsent" type="checkbox" disabled> Allow Garmin-derived data to be included in the external AI coach's OpenAI requests (optional).</label>
         <details><summary>Legacy personal relay (optional)</summary>
@@ -571,6 +583,6 @@
   <script src="./stats_trend.js?v=1.1.0"></script>
   <script src="./workout_profile_fallback.js?v=1.2.0"></script>
   <script src="./workout_calories.js?v=1.3.0"></script>
-  <script src="./app.js?v=1.6.0"></script>
+  <script src="./app.js?v=1.6.1"></script>
 </body>
 </html>
