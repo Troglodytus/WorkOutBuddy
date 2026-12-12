@@ -4,6 +4,7 @@ create table public.garmin_oauth_accounts (
  garmin_user_id text not null unique,
  tokens_cipher text not null,
  permissions text[] not null default '{}',
+ import_consented_at timestamptz not null default now(),
  enabled boolean not null default true,
  lease_until timestamptz,
  last_sync_at timestamptz,
@@ -30,7 +31,8 @@ create table public.garmin_oauth_queue (
 create table public.garmin_oauth_ai_guard (
  user_id uuid primary key references auth.users(id) on delete cascade,
  has_data boolean not null default false,
- consent boolean not null default false
+ consent boolean not null default false,
+ consent_updated_at timestamptz not null default now()
 );
 alter table public.garmin_oauth_accounts enable row level security;
 alter table public.garmin_oauth_states enable row level security;
@@ -58,3 +60,17 @@ begin
 end $fn$;
 revoke all on function public.garmin_oauth_import(uuid,text,text,jsonb,jsonb) from public,anon,authenticated;
 grant execute on function public.garmin_oauth_import(uuid,text,text,jsonb,jsonb) to service_role;
+
+-- Runs only when there are pending files or expired authorization states.
+-- No network requests are scheduled for an unconfigured, unused integration.
+select cron.schedule('workoutbuddy-garmin-oauth','*/5 * * * *',
+$job$
+select net.http_post(
+ url := 'https://hcaliawofeamfpnpyjai.supabase.co/functions/v1/garmin-connect',
+ headers := jsonb_build_object('Content-Type','application/json','x-workoutbuddy-cron',
+  (select decrypted_secret from vault.decrypted_secrets where name='workout_sync_cron_token')),
+ body := '{}'::jsonb,timeout_milliseconds := 120000
+)
+where exists(select 1 from public.garmin_oauth_queue where next_attempt<=now())
+ or exists(select 1 from public.garmin_oauth_states where expires_at<=now());
+$job$);
