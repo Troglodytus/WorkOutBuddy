@@ -1,5 +1,7 @@
 # WorkoutBuddy automatic synchronization
 
+**New: official Garmin Connect OAuth is prepared.** For browser-only multi-user authorization (no Python), see [GARMIN_CONNECT_SETUP.md](GARMIN_CONNECT_SETUP.md). Activation requires Garmin approval and server-side configuration. The personal relay below remains a legacy optional method.
+
 ## Which connection should I use?
 
 - **Apple Watch / WorkOutDoors:** write workouts to Apple Health. Use the Health Auto Export iPhone app with a Workouts JSON v2 REST API automation. This is a direct push to your WorkoutBuddy account (no intermediary fitness cloud); automation availability/pricing and iOS background timing depend on the app.
