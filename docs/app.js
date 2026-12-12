@@ -4446,7 +4446,9 @@ function renderGarminOAuthStatus(data){
   const parts=[data.available?(connected?(permitted?"Connected · automatic delivery":"Connected · export permission missing"):c?"Disconnected locally":"Ready to connect"):"Awaiting Garmin developer configuration"];
   if(c){parts.push((c.pending||0)+" pending deliveries");if(c.last_sync_at)parts.push("Last sync: "+new Date(c.last_sync_at).toLocaleString());if(c.last_error)parts.push(c.last_error);}
   el("garminOAuthStatus").textContent=parts.join(" · ");
-  if(connected){el("syncGarminState").textContent="Connected · Garmin OAuth";el("syncGarminState").classList.add("connected");}
+  const relay=syncConnections.some(x=>x.provider==="garmin"&&x.enabled);
+  el("syncGarminState").textContent=connected?"Connected · Garmin OAuth":relay?"Relay upload token active":"Not connected";
+  el("syncGarminState").classList.toggle("connected",connected||relay);
   const link=el("garminPrivacyLink");
   try{const u=new URL(data.privacy_url||"");if(u.protocol!=="https:")throw Error();link.href=u.href;link.classList.remove("hidden");}catch{link.removeAttribute("href");link.classList.add("hidden");}
   el("garminOAuthConnect").disabled=garminOAuthBusy||!data.available||connected||!el("garminImportConsent").checked;
