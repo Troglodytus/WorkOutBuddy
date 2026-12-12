@@ -86,7 +86,7 @@ async function finish(uid:string,body:any){
  // Existing disabled connection can only be renewed if the same Garmin identity.
  if(old){
    if(old.enabled||old.lease_until&&Date.parse(old.lease_until)>Date.now())throw new Err("Garmin connection is already active or busy.",409);
-   const changed=ok(await admin.from(accounts).update({tokens_cipher:cipher,permissions:perms,enabled:true,lease_until:null,last_error:null}).eq("user_id",uid).eq("garmin_user_id",id).eq("enabled",false).select("user_id").maybeSingle());
+   const changed=ok(await admin.from(accounts).update({tokens_cipher:cipher,permissions:perms,enabled:true,import_consented_at:now(),lease_until:null,last_error:null}).eq("user_id",uid).eq("garmin_user_id",id).eq("enabled",false).select("user_id").maybeSingle());
    if(!changed)throw new Err("Connection changed; retry authorization.",409);
  }else ok(await admin.from(accounts).insert({user_id:uid,garmin_user_id:id,tokens_cipher:cipher,permissions:perms,enabled:true}));
  return {ok:true};
@@ -252,7 +252,7 @@ Deno.serve(async(req:Request)=>{
   if(body.action==="sync")return json(await processOwner(uid));
   if(body.action==="ai_consent"){
    if(typeof body.consent!=="boolean"||body.consent&&!aiApproved())throw new Err("External AI processing is not approved.");
-   ok(await admin.from(guard).upsert({user_id:uid,consent:body.consent},{onConflict:"user_id"}));
+   ok(await admin.from(guard).upsert({user_id:uid,consent:body.consent,consent_updated_at:now()},{onConflict:"user_id"}));
    return json({ok:true});
   }
   throw new Err("Unknown Garmin action.");
